@@ -10,7 +10,7 @@ GO_LICENSES_FLAGS := --include_tests --disallowed_types=unknown,restricted,forbi
 
 COVERPROFILE := coverage.out
 
-.PHONY: help tools fmt fmt-root fmt-integration fmt-seedlingpgx fmt-check fmt-check-root fmt-check-integration fmt-check-seedlingpgx lint lint-root lint-integration lint-seedlingpgx check-licenses check-licenses-root check-licenses-integration check-licenses-seedlingpgx check-seedlingpgx-parent-version test test-root test-seedlingpgx test-integration-postgres test-integration-mysql test-integration-sqlite test-integration bench fuzz clean
+.PHONY: help tools fmt fmt-root fmt-integration fmt-seedlingpgx fmt-check fmt-check-root fmt-check-integration fmt-check-seedlingpgx lint lint-root lint-integration lint-seedlingpgx check-licenses check-licenses-root check-licenses-integration check-licenses-seedlingpgx check-seedlingpgx-parent-version test test-root test-seedlingpgx test-integration-postgres test-integration-mysql test-integration-sqlite test-integration bench bench-postgres fuzz clean
 
 help:
 	@printf '%s\n' \
@@ -27,6 +27,7 @@ help:
 		'  make test-integration-sqlite   Run SQLite integration tests' \
 		'  make test-integration          Run all integration tests' \
 		'  make bench            Run benchmarks with memory metrics' \
+		'  make bench-postgres   Compare insert round trips and time against PostgreSQL' \
 		'  make fuzz             Run fuzz targets for parser and reflect-heavy APIs' \
 		'  make clean            Remove generated artifacts'
 
@@ -113,6 +114,9 @@ test-integration: test-integration-postgres test-integration-mysql test-integrat
 
 bench:
 	$(GO) test -bench=. -benchmem -count=3 ./...
+
+bench-postgres:
+	cd integration && $(GO) test -tags=integration -run='^$$' -bench=BenchmarkPostgresInsertPaths -count=3 ./postgres/
 
 fuzz:
 	$(GO) test -fuzz=FuzzSet -fuzztime=10s .
