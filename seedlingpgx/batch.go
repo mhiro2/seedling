@@ -30,7 +30,8 @@ var ErrNotBatchSender = errors.New("seedlingpgx: DBTX does not implement SendBat
 // its record, and scan returns the record as inserted, typically with the
 // RETURNING columns scanned into it. With a nil scan, each statement is
 // executed for its effect and the records are returned as given, which suits
-// tables whose keys the records already carry.
+// tables whose keys the records already carry; on a [Pipeline] the statements
+// are then only queued, so they ride along with the next round trip.
 //
 //	blueprints.User.InsertBatch = seedlingpgx.InsertBatch(
 //	    `INSERT INTO users (company_id, name) VALUES ($1, $2) RETURNING id`,
@@ -48,6 +49,10 @@ var ErrNotBatchSender = errors.New("seedlingpgx: DBTX does not implement SendBat
 // the RETURNING columns or run the test in a transaction.
 func InsertBatch[T any](query string, args func(T) []any, scan func(row pgx.Row, v T) (T, error)) func(context.Context, seedling.DBTX, []T) ([]T, error) {
 	return func(ctx context.Context, db seedling.DBTX, vs []T) (_ []T, err error) {
+		if p, ok := db.(*Pipeline); ok && scan == nil {
+			queueAll(p, query, args, vs)
+			return vs, nil
+		}
 		results, err := sendBatch(ctx, db, query, args, vs)
 		if err != nil {
 			return nil, err
@@ -73,7 +78,8 @@ func InsertBatch[T any](query string, args func(T) []any, scan func(row pgx.Row,
 // DeleteBatch returns a [seedling.Blueprint.DeleteBatch] callback that queues
 // query once per record and sends them all in one pipelined round trip. The
 // query is the single-row DELETE the blueprint's Delete would run; args
-// returns its arguments for a record.
+// returns its arguments for a record. On a [Pipeline] the statements are only
+// queued, so they ride along with the next round trip.
 //
 //	blueprints.User.DeleteBatch = seedlingpgx.DeleteBatch(
 //	    `DELETE FROM users WHERE id = $1`,
@@ -81,6 +87,10 @@ func InsertBatch[T any](query string, args func(T) []any, scan func(row pgx.Row,
 //	)
 func DeleteBatch[T any](query string, args func(T) []any) func(context.Context, seedling.DBTX, []T) error {
 	return func(ctx context.Context, db seedling.DBTX, vs []T) (err error) {
+		if p, ok := db.(*Pipeline); ok {
+			queueAll(p, query, args, vs)
+			return nil
+		}
 		results, err := sendBatch(ctx, db, query, args, vs)
 		if err != nil {
 			return err
@@ -107,6 +117,13 @@ func sendBatch[T any](ctx context.Context, db seedling.DBTX, query string, args 
 		batch.Queue(query, args(v)...)
 	}
 	return sender.SendBatch(ctx, batch), nil
+}
+
+// queueAll queues query once per record on p.
+func queueAll[T any](p *Pipeline, query string, args func(T) []any, vs []T) {
+	for _, v := range vs {
+		p.Queue(query, args(v)...)
+	}
 }
 
 // closeResults closes the batch results, reporting a close error only when

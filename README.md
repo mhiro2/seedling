@@ -68,7 +68,7 @@ seedling handles FK ordering, graph expansion, and cleanup so your tests stay fo
 - 🌿 First-class relation kinds: `BelongsTo`, `HasMany`, `ManyToMany`, plus composite keys and explicit FK conversion into `sql.NullInt64`, `pgtype.Int8`, or named ID types
 - 🔧 Per-test overrides via `Set`, `Use`, and `Ref`, including the count and per-record options of `HasMany` / `ManyToMany` children
 - 🧱 Generated typed builders (`f.Task().Title("review").Assignee(f.User().Name("alice"))`) that turn field and relation mistakes into compile errors
-- ⚡ Optional `InsertBatch` / `DeleteBatch` callbacks that write and clean up each dependency wave of a plan in one call, so `InsertMany` of 1,000 records costs a few round trips instead of 1,000, or a single one with preset keys and a `Flusher` handle ([Fast Test Suites](./docs/guide.md#fast-test-suites))
+- ⚡ Optional `InsertBatch` / `DeleteBatch` callbacks that write and clean up each dependency wave of a plan in one call, so `InsertMany` of 1,000 records costs a few round trips instead of 1,000, or a single one with preset keys and a deferring handle such as `seedlingpgx.Pipeline` ([Fast Test Suites](./docs/guide.md#fast-test-suites))
 - ♻️ `WithTx` for auto-rollback transactions, or `AutoCleanup` to delete a test's committed rows when it ends
 - 🧪 `CheckRegistry` inserts every blueprint and trait against the real database, so a migration that breaks a fixture fails in one place
 - 🔌 Works with sqlc, `database/sql`, pgx, GORM, ent, or any other DB handle you own

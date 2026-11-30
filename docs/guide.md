@@ -455,6 +455,24 @@ type Flusher interface {
 }
 ```
 
+With pgx, `seedlingpgx.Pipeline` is that handle. The `seedlingpgx.InsertBatch` callbacks built with a nil scan function, and every `seedlingpgx.DeleteBatch` callback, queue their statements on it; anything else sent through it — another batch, or `Exec` / `Query` / `QueryRow` from an `Insert` written against sqlc's `DBTX` — sends the queued statements first, in the same round trip for a batch:
+
+```go
+blueprints.User.InsertBatch = seedlingpgx.InsertBatch[User](
+    `INSERT INTO users (id, company_id, name) VALUES ($1, $2, $3)`,
+    func(v User) []any { return []any{v.ID, v.CompanyID, v.Name} },
+    nil, // keys are preset: read nothing back
+)
+
+func TestTask(t *testing.T) {
+    tx := seedlingpgx.WithTx(t, pool)
+    task := seedling.InsertOne[Task](t, seedlingpgx.NewPipeline(tx)).Root() // one round trip
+    _ = task
+}
+```
+
+A queued statement that fails while being sent early fails that call and is reported again by the next `Flush`, so seedling keeps no record of an insert whose statements were not written. A `Pipeline` is not safe for concurrent use; create one per test.
+
 - Statements are queued in insert order — parents before children, children before parents for cleanup — so foreign keys hold when the database runs them in order
 - `Flush` also runs after a failed callback, so statements queued by earlier callbacks are not left for an unrelated later flush
 - A failed `Flush` fails the insert with `ErrInsertFailed` and keeps none of its records, because seedling cannot tell which statements were written and a record whose insert failed may carry the key of a row that already existed. Insert through a deferring handle inside a transaction, so a failure leaves nothing behind

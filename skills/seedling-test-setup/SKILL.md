@@ -217,6 +217,8 @@ func TestUser(t *testing.T) {
 
 `seedlingpgx.InsertBatch(query, args, scan)` and `seedlingpgx.DeleteBatch(query, args)` turn the single-row SQL of `Insert` / `Delete` into `InsertBatch` / `DeleteBatch` callbacks that pipeline one statement per record in a single round trip.
 
+When records carry preset keys (e.g. `ID: s.UUID()` in `Defaults`), build `InsertBatch` with a nil scan and insert through `seedlingpgx.NewPipeline(tx)`: callbacks only queue statements, and seedling flushes once, so a whole `InsertOne` / `InsertMany` is one round trip. One `Pipeline` per test; it is not safe for concurrent use.
+
 ## Accessing related records from results
 
 ```go
