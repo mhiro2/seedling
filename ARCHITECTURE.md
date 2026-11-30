@@ -124,6 +124,8 @@ After preflight, the executor walks the waves. Each wave is split into runs of a
 
 Batching by wave is what turns an `InsertMany` of n records from n round trips into one call per blueprint and dependency level. An `InsertBatch` result must have one value per input, in input order, each passing the same nil and type checks as an `Insert` result; a failed call completes none of its nodes, and its `InsertFailedError` carries the relation path of every node it was given.
 
+When the database handle implements `Flusher`, the executor calls `Flush` once after the last callback, also after a failed one, so callbacks may queue their statements on the handle instead of running them. A parent's key reaches its children only through the value its callback returned, so a callback that queues its statement must return a record whose keys were already set, such as a UUID drawn in `Defaults`; with such records the whole plan is sent in one round trip. A failed flush fails the execution and keeps no node in the result: which statements were written is unknown, and deleting a record whose insert failed could remove a row that already held its preset key. A handle that sends queued statements early must therefore report a failed early send from its next `Flush`. Cleanup flushes the same way and marks its nodes deleted only after the flush succeeded.
+
 ```mermaid
 sequenceDiagram
     participant API as Plan.InsertE

@@ -67,8 +67,11 @@ type FKBinding struct {
 //
 // If execution fails after one or more nodes have succeeded, the returned
 // Result contains those nodes so the caller can clean them up. A failed
-// InsertBatch call completes none of its nodes. If logFn is non-nil, it is
-// called for each node in execution order.
+// InsertBatch call completes none of its nodes. When db is a Flusher, it is
+// flushed once after the last callback, also after a failure; a failed flush
+// fails the execution and keeps no node, since the result cannot tell which
+// statements were written. If logFn is non-nil, it is called for each node in
+// execution order.
 func Execute(ctx context.Context, db any, g *graph.Graph, lookup BlueprintLookup, logFn func(LogEntry)) (*Result, error) {
 	result := &Result{
 		Nodes:    make(map[string]NodeResult),
@@ -89,15 +92,48 @@ func Execute(ctx context.Context, db any, g *graph.Graph, lookup BlueprintLookup
 	}
 
 	x := &execution{db: db, result: result, blueprints: blueprints, logFn: logFn}
+	err = x.insertWaves(ctx, waves)
+	if flushErr := Flush(ctx, db); flushErr != nil {
+		// Which statements reached the database is unknown, and a record
+		// whose deferred insert failed may carry the key of a row that
+		// already existed, so no record is kept for cleanup.
+		clear(result.Nodes)
+		clear(result.Inserted)
+		err = errors.Join(err, fmt.Errorf("%w: %w", errx.ErrInsertFailed, flushErr))
+	}
+	if err != nil {
+		return finalizeResult(result, g, false), err
+	}
+	return finalizeResult(result, g, true), nil
+}
+
+// Flusher is a database handle that defers the statements callbacks queue on
+// it until Flush.
+type Flusher interface {
+	Flush(ctx context.Context) error
+}
+
+// Flush sends the statements deferred on db when db is a Flusher.
+func Flush(ctx context.Context, db any) error {
+	f, ok := db.(Flusher)
+	if !ok {
+		return nil
+	}
+	if err := f.Flush(ctx); err != nil {
+		return fmt.Errorf("flush deferred statements: %w", err)
+	}
+	return nil
+}
+
+func (x *execution) insertWaves(ctx context.Context, waves [][]*graph.Node) error {
 	for _, wave := range waves {
 		for run := range blueprintRuns(wave) {
 			if err := x.insertRun(ctx, run); err != nil {
-				return finalizeResult(result, g, false), err
+				return err
 			}
 		}
 	}
-
-	return finalizeResult(result, g, true), nil
+	return nil
 }
 
 // execution is the state of one Execute call.

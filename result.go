@@ -2,6 +2,7 @@ package seedling
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -568,18 +569,35 @@ func cleanupResultGraph(ctx context.Context, g *graph.Graph, deleteFns map[strin
 		}
 	}
 
+	// Mark the deleted nodes only once the flush succeeded: a failed flush
+	// means deferred deletes never ran, so a later retry needs them all.
+	var marked []*graph.Node
 	for _, run := range runs {
-		if err := deleteRun(ctx, run, deleteFns, values, deleted, db); err != nil {
-			return err
+		var done int
+		done, err = deleteRun(ctx, run, deleteFns, values, db)
+		marked = append(marked, run[:done]...)
+		if err != nil {
+			break
 		}
 	}
-	return nil
+	if flushErr := executor.Flush(ctx, db); flushErr != nil {
+		marked = nil
+		err = errors.Join(err, fmt.Errorf("cleanup: %w: %w", errx.ErrDeleteFailed, flushErr))
+	}
+	if deleted != nil {
+		for _, node := range marked {
+			deleted[node.ID] = true
+		}
+	}
+	return err
 }
 
 // deleteRun deletes a run of nodes of one blueprint, none of which depends on
 // another: in one DeleteBatch call when the blueprint has it, unless the run
-// holds a single node and the blueprint also has Delete.
-func deleteRun(ctx context.Context, run []*graph.Node, deleteFns map[string]deleteFn, values map[string]any, deleted map[string]bool, db DBTX) error {
+// holds a single node and the blueprint also has Delete. It returns how many
+// leading nodes of the run were deleted: none for a failed DeleteBatch call,
+// those before the failing one for Delete.
+func deleteRun(ctx context.Context, run []*graph.Node, deleteFns map[string]deleteFn, values map[string]any, db DBTX) (int, error) {
 	name := run[0].BlueprintName
 	df := deleteFns[name]
 	vs := make([]any, len(run))
@@ -593,25 +611,14 @@ func deleteRun(ctx context.Context, run []*graph.Node, deleteFns map[string]dele
 
 	if df.batch != nil && (len(run) > 1 || df.fn == nil) {
 		if err := df.batch(ctx, db, vs); err != nil {
-			return fmt.Errorf("cleanup blueprint %q: %w", name, errx.DeleteFailed(name, err))
+			return 0, fmt.Errorf("cleanup blueprint %q: %w", name, errx.DeleteFailed(name, err))
 		}
-		markDeleted(deleted, run...)
-		return nil
+		return len(run), nil
 	}
-	for i, node := range run {
-		if err := df.fn(ctx, db, vs[i]); err != nil {
-			return fmt.Errorf("cleanup blueprint %q: %w", name, errx.DeleteFailed(name, err))
+	for i, v := range vs {
+		if err := df.fn(ctx, db, v); err != nil {
+			return i, fmt.Errorf("cleanup blueprint %q: %w", name, errx.DeleteFailed(name, err))
 		}
-		markDeleted(deleted, node)
 	}
-	return nil
-}
-
-func markDeleted(deleted map[string]bool, nodes ...*graph.Node) {
-	if deleted == nil {
-		return
-	}
-	for _, node := range nodes {
-		deleted[node.ID] = true
-	}
+	return len(run), nil
 }

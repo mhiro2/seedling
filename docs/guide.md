@@ -437,6 +437,31 @@ blueprints.User.DeleteBatch = func(ctx context.Context, db seedling.DBTX, vs []U
 
 Committed rows plus cleanup still cost more than a rolled-back transaction: prefer [`WithTx`](#transaction-auto-rollback) whenever the code under test can share the test's connection.
 
+### One round trip with deferred statements
+
+A wave waits for the keys its parents' inserts return, so even batched inserts cost one round trip per wave. When the records carry their keys before they are inserted — UUIDs drawn from the [Scope](#unique-and-reproducible-values-with-scope), for example — nothing has to wait, and the whole plan can reach the database at once:
+
+```go
+blueprints.User.Defaults = func(s *seedling.Scope) User {
+    return User{ID: s.UUID(), Name: s.Unique("user")}
+}
+```
+
+seedling binds a parent's key to its children from the value the parent's `Insert` or `InsertBatch` returns, so when the keys are already set, those callbacks can queue their statements without reading anything back and return the records as given. Pass a database handle that implements `seedling.Flusher` — one that defers the statements callbacks queue on it — and seedling calls `Flush` once after the last callback of an insert or cleanup, so the plan costs a single round trip:
+
+```go
+type Flusher interface {
+    Flush(ctx context.Context) error
+}
+```
+
+- Statements are queued in insert order — parents before children, children before parents for cleanup — so foreign keys hold when the database runs them in order
+- `Flush` also runs after a failed callback, so statements queued by earlier callbacks are not left for an unrelated later flush
+- A failed `Flush` fails the insert with `ErrInsertFailed` and keeps none of its records, because seedling cannot tell which statements were written and a record whose insert failed may carry the key of a row that already existed. Insert through a deferring handle inside a transaction, so a failure leaves nothing behind
+- A handle that sends queued statements early, ahead of a statement a callback runs directly, must report a failure of that send from its next `Flush`
+- A failed `Flush` fails a cleanup with `ErrDeleteFailed` and counts none of its deletes as done, so a later `CleanupTracker.CleanupE` retries them
+- Values the database fills in, such as `DEFAULT now()` columns, are not read back by a callback that only queues its statement
+
 ## Debugging And Cleanup
 
 - `Plan.DebugString`: inspect the dependency tree before inserts
