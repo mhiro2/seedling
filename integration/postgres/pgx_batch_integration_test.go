@@ -17,19 +17,19 @@ import (
 
 // pgxConn returns the native pgx connection behind one connection of the
 // harness pool, released when the test ends.
-func pgxConn(t *testing.T, h *testutil.Harness) *pgx.Conn {
-	t.Helper()
-	sc, err := h.DB.Conn(t.Context())
+func pgxConn(tb testing.TB, h *testutil.Harness) *pgx.Conn {
+	tb.Helper()
+	sc, err := h.DB.Conn(tb.Context())
 	if err != nil {
-		t.Fatalf("acquire connection: %v", err)
+		tb.Fatalf("acquire connection: %v", err)
 	}
-	t.Cleanup(func() { _ = sc.Close() })
+	tb.Cleanup(func() { _ = sc.Close() })
 	var conn *pgx.Conn
 	if err := sc.Raw(func(dc any) error {
 		conn = dc.(*stdlib.Conn).Conn()
 		return nil
 	}); err != nil {
-		t.Fatalf("unwrap pgx connection: %v", err)
+		tb.Fatalf("unwrap pgx connection: %v", err)
 	}
 	return conn
 }
@@ -160,7 +160,7 @@ func (c *countingConn) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchRes
 }
 
 // presetKey offsets a scope sequence past the BIGSERIAL values other rows use.
-func presetKey(s *seedling.Scope, name string) int { return 1_000_000 + s.Seq(name) }
+func presetKey(s *seedling.Scope, name string) int { return 1<<40 + s.Seq(name) }
 
 // pgxPresetRegistry registers company, user, project, and task blueprints
 // whose keys come from Defaults, so their batch callbacks read nothing back
