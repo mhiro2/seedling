@@ -30,6 +30,8 @@ batch.MustRootAt(0)    // User at index 0
 
 `InsertMany` returns `BatchResult[T]`, like `InsertManyE`. Use `BuildMany` to plan a batch without inserting it.
 
+For large batches, give the blueprint an `InsertBatch func(ctx, db, []T) ([]T, error)` callback (alongside or instead of `Insert`). seedling inserts wave by wave and passes every record of the blueprint in a wave to one call, so `InsertMany` costs one round trip per blueprint and dependency level. Return the records in input order with their keys set.
+
 ### Guard fixture size
 
 ```go
@@ -53,7 +55,7 @@ t.Cleanup(func() { result.Cleanup(t, db) })
 
 `Cleanup` uses a bounded context that remains active while test cleanup callbacks run. Its budget follows the test deadline; `seedling.WithCleanupTimeout(d)` overrides it.
 
-`Cleanup` / `CleanupE` require a `Delete` callback on every blueprint in the inserted graph (root and all auto-inserted parents; `Use`'d records are exempt). All callbacks are checked before any row is removed, so a missing one fails with `ErrDeleteNotDefined` without deleting anything. `seedling-gen` emits `Delete` for `gorm` and `ent` always, and for `sqlc` only when the queries define a unique `Delete<Table>` / `Delete<Model>` query; `sql` and `atlas` output has no `Delete`, so write it by hand before relying on `Cleanup`.
+`Cleanup` / `CleanupE` require a `Delete` or `DeleteBatch` callback on every blueprint in the inserted graph (root and all auto-inserted parents; `Use`'d records are exempt). `DeleteBatch func(ctx, db, []T) error` receives every record of the blueprint in one dependency wave, so large batches clean up in a few calls. All callbacks are checked before any row is removed, so a missing one fails with `ErrDeleteNotDefined` without deleting anything. `seedling-gen` emits `Delete` for `gorm` and `ent` always, and for `sqlc` only when the queries define a unique `Delete<Table>` / `Delete<Model>` query; `sql` and `atlas` output has no `Delete`, so write it by hand before relying on `Cleanup`.
 
 When using transaction rollback (recommended), explicit cleanup is unnecessary.
 
@@ -212,6 +214,27 @@ func TestUser(t *testing.T) {
     // ...
 }
 ```
+
+`seedlingpgx.InsertBatch(query, args, scan)` and `seedlingpgx.DeleteBatch(query, args)` turn the single-row SQL of `Insert` / `Delete` into `InsertBatch` / `DeleteBatch` callbacks that pipeline one statement per record in a single round trip.
+
+When records carry preset keys (e.g. `ID: s.UUID()` in `Defaults`), build `InsertBatch` with a nil scan and insert through `seedlingpgx.NewPipeline(tx)`: callbacks only queue statements, and seedling flushes once, so a whole `InsertOne` / `InsertMany` is one round trip. One `Pipeline` per test; it is not safe for concurrent use.
+
+## Shared read-only fixtures
+
+For reference data many tests point at but none changes, insert it once per package instead of once per test:
+
+```go
+acme := seedling.NewSession[Company](reg).Shared(db, seedling.Set("Name", "acme")) // in TestMain
+company := acme.Get(t) // first call inserts through db (use an autocommitting *sql.DB / pool); later calls return a copy
+seedling.InsertOne[User](t, tx, seedling.Use("company", company))
+// TestMain, after m.Run(): acme.Close(ctx) deletes the rows (needs Delete or DeleteBatch)
+```
+
+Tests must not modify shared rows, and rows linked to them must be rolled back before `Close`.
+
+## Parallel tests
+
+DB-bound suites speed up most from `t.Parallel()` with one transaction per test (`seedling.WithTx(t, pool)` / `seedlingpgx.WithTx(t, pool)`). Registries, testing APIs, `AutoCleanup`, and `Shared` are concurrency-safe, and each test's `TestScope` namespaces `Unique` values. Size the pool for `go test -parallel`, use UUIDs (not `Scope.Seq`) for preset keys, and create one `seedlingpgx.Pipeline` per test.
 
 ## Accessing related records from results
 

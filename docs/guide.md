@@ -274,7 +274,7 @@ After `AutoCleanup(t, db)`, every testing API for `t` and its subtests — `Inse
 
 - Records are recorded as soon as their `Insert` returns, before a failing insert fails the test, so a partial insert is deleted as well
 - Records passed with `Use` belong to the caller and are never deleted
-- Every blueprint a plan inserts must define `Delete`; this is checked before anything is inserted, so a missing callback fails with `ErrDeleteNotDefined` instead of leaving rows behind
+- Every blueprint a plan inserts must define `Delete` or `DeleteBatch`; this is checked before anything is inserted, so a missing callback fails with `ErrDeleteNotDefined` instead of leaving rows behind
 - Subtest records are deleted when the test that called `AutoCleanup` finishes. Subtests are found by name, so avoid parallel sibling subtests whose own names contain `/`, such as `group/other` next to `group`. Calling `AutoCleanup` twice for one test fails the test
 - Inserts running concurrently are deleted in the reverse of the order they started, so a record that uses one created by an insert still in progress is deleted first
 - The error-returning APIs record only when given the tracker: `seedling.WithCleanup(tracker)` as an option, `Session.WithCleanup(tracker)`, or `Scenario.WithCleanup(tracker)`
@@ -343,7 +343,7 @@ seedling does not generate SQL at runtime. Your blueprint owns the `Insert` and 
 
 - sqlc: map `Insert` callbacks to generated query methods. Prefer `seedling-gen sqlc --config ...` for automatic setup. It generates `Insert` from the query that returns the table's model, such as a `:one` query with `RETURNING *`, and leaves it unset for the hand-written file when the `Insert<Table>` / `Create<Table>` query is `:exec` or `:execresult`, as is usual on MySQL
 - `database/sql`: pass `*sql.DB` or `*sql.Tx`
-- pgx: pass your pool or transaction handle, or use `github.com/mhiro2/seedling/seedlingpgx` for rollback-on-cleanup helpers
+- pgx: pass your pool or transaction handle, or use `github.com/mhiro2/seedling/seedlingpgx` for rollback-on-cleanup helpers and [pipelined batch callbacks](#pipelined-batches-with-pgx)
 - GORM: use the `gorm` subcommand to generate blueprints with `gorm.DB`-based Insert/Delete callbacks
 - ent: generate the Ent client first, then use the `ent` subcommand to generate `Blueprint[*ent.X]` definitions with fluent builder Insert/Delete callbacks. The command resolves field names, mixin fields, custom entc acronyms, setter parameter types, and ID types from the package named by `--import-path`, and rejects missing or incompatible generated signatures. A singular edge (`Unique` or `Required`) must expose its FK with `.Field(...)` on whichever schema holds the column, and the opposite side of a one-to-one needs nothing; nillable fields use the generated `SetNillableX` builder methods, while optional non-nillable foreign keys, and an `id` field the schema declares, are left unset when their value is zero, so the field's `Default` (such as `uuid.New`) or the database's auto-increment applies
 - Atlas HCL: use the `atlas` subcommand to generate blueprints from Atlas schema definitions
@@ -376,18 +376,176 @@ Each case is a subtest named `blueprint/default`, `blueprint/trait`, or `bluepri
 
 Because the check goes through the hand-written `Insert` and `Delete` callbacks and the real schema, it catches what neither the generator nor `Plan.Validate` can see: new `NOT NULL` or `CHECK` constraints, a `UNIQUE` column whose defaults repeat (with `CheckRepeat`), and callbacks that no longer match their tables. Cases are planned in the subtest's `TestScope`; when the code cannot use a transaction, call `seedling.AutoCleanup(t, db)` in the function and return `db`. Options that name an unknown blueprint or trait fail the check, so a typo never drops a case silently.
 
+## Fast Test Suites
+
+Inserting a fixture costs almost nothing in seedling itself; the time goes to database round trips, one per record by default. The options below cut those round trips, or overlap them:
+
+- Large batches: [`InsertBatch`](#batch-inserts) / [`DeleteBatch`](#batch-deletes), with [pgx pipelines](#pipelined-batches-with-pgx) — one call per blueprint and dependency level instead of one per record
+- Small fixtures: [preset keys and a deferring handle](#one-round-trip-with-deferred-statements) — a whole plan in one round trip
+- Reference data: [`Shared`](#shared-read-only-fixtures) — inserted once per package instead of once per test
+- Many tests: [run them in parallel](#parallel-tests), each in its own transaction
+
+### Batch inserts
+
+seedling inserts a plan wave by wave: the first wave holds the records with no parents, and each later wave the records whose parents earlier waves inserted. Give a blueprint an `InsertBatch` callback and it receives every record of that blueprint in a wave in one call, so it can write them with one multi-row `INSERT` or one pipelined round trip:
+
+```go
+blueprints.User.InsertBatch = func(ctx context.Context, db seedling.DBTX, vs []User) ([]User, error) {
+    return insertUsers(ctx, db.(*sql.Tx), vs) // one statement for every record
+}
+```
+
+`InsertMany[Task](t, db, 1000)` then costs one call per blueprint and wave — companies, then users and projects, then tasks — instead of more than a thousand round trips.
+
+- Return the records in the order given, each with its primary key populated as `Insert` would; a result of another length fails the insert. SQL does not promise that the rows of a multi-row `INSERT ... RETURNING` come back in input order, so match them to the input by a unique column, or pipeline one single-row statement per record
+- A blueprint may define `Insert`, `InsertBatch`, or both. With both, a wave holding a single record of the blueprint uses `Insert`
+- A failed call completes none of its records: the partial result and `AutoCleanup` keep only the records of earlier calls, so make the call atomic, for example by running the test in a transaction. `InsertFailedError.Paths` lists every record of the failed call
+- Within a wave, records of one blueprint are inserted together in the order they were planned — the roots of an `InsertMany` in index order — and blueprints follow the order their first record was planned. `Plan.DryRunString` and `WithInsertLog` show this order
+
+### Pipelined batches with pgx
+
+With pgx, `seedlingpgx.InsertBatch` and `seedlingpgx.DeleteBatch` build these callbacks from the single-row statements `Insert` and `Delete` already run. Each record gets its own statement, and the whole call is sent as one pipelined `pgx.Batch`, so rows come back matched to their records without relying on the order of a multi-row `RETURNING`:
+
+```go
+blueprints.User.InsertBatch = seedlingpgx.InsertBatch(
+    `INSERT INTO users (company_id, name) VALUES ($1, $2) RETURNING id`,
+    func(v User) []any { return []any{v.CompanyID, v.Name} },
+    func(row pgx.Row, v User) (User, error) { return v, row.Scan(&v.ID) },
+)
+blueprints.User.DeleteBatch = seedlingpgx.DeleteBatch(
+    `DELETE FROM users WHERE id = $1`,
+    func(v User) []any { return []any{v.ID} },
+)
+```
+
+- The callbacks need a handle with `SendBatch` — a `pgx.Tx`, `*pgx.Conn`, or `*pgxpool.Pool` — and fail with `seedlingpgx.ErrNotBatchSender` otherwise
+- A nil scan function executes each statement and returns the records as given, for tables whose keys the records already carry
+- pgx sends a batch as one implicit transaction, and inside a transaction a failed statement aborts it, so a failed statement leaves none of the call's rows behind. An error from the scan function after its statement succeeded does not undo the batch, and outside a transaction those rows stay written without being recorded for cleanup, so keep scan to scanning the `RETURNING` columns or run the test in a transaction
+
+### Batch deletes
+
+`Result.Cleanup` and `AutoCleanup` delete a graph wave by wave in reverse, children first. A blueprint with a `DeleteBatch` callback receives every record of it in a wave in one call:
+
+```go
+blueprints.User.DeleteBatch = func(ctx context.Context, db seedling.DBTX, vs []User) error {
+    ids := make([]int64, len(vs))
+    for i, v := range vs {
+        ids[i] = v.ID
+    }
+    _, err := db.(*sql.DB).ExecContext(ctx, `DELETE FROM users WHERE id = ANY($1)`, ids)
+    return err
+}
+```
+
+- Cleanup accepts `Delete`, `DeleteBatch`, or both on every blueprint it deletes; with both, a wave holding a single record of the blueprint uses `Delete`
+- A failed call counts none of its records as deleted, so a later `CleanupTracker.CleanupE` retries the whole call
+
+Committed rows plus cleanup still cost more than a rolled-back transaction: prefer [`WithTx`](#transaction-auto-rollback) whenever the code under test can share the test's connection.
+
+### One round trip with deferred statements
+
+A wave waits for the keys its parents' inserts return, so even batched inserts cost one round trip per wave. When the records carry their keys before they are inserted — UUIDs drawn from the [Scope](#unique-and-reproducible-values-with-scope), for example — nothing has to wait, and the whole plan can reach the database at once:
+
+```go
+blueprints.User.Defaults = func(s *seedling.Scope) User {
+    return User{ID: s.UUID(), Name: s.Unique("user")}
+}
+```
+
+seedling binds a parent's key to its children from the value the parent's `Insert` or `InsertBatch` returns, so when the keys are already set, those callbacks can queue their statements without reading anything back and return the records as given. Pass a database handle that implements `seedling.Flusher` — one that defers the statements callbacks queue on it — and seedling calls `Flush` once after the last callback of an insert or cleanup, so the plan costs a single round trip:
+
+```go
+type Flusher interface {
+    Flush(ctx context.Context) error
+}
+```
+
+With pgx, `seedlingpgx.Pipeline` is that handle. The `seedlingpgx.InsertBatch` callbacks built with a nil scan function, and every `seedlingpgx.DeleteBatch` callback, queue their statements on it; anything else sent through it — another batch, or `Exec` / `Query` / `QueryRow` from an `Insert` written against sqlc's `DBTX` — sends the queued statements first, in the same round trip for a batch:
+
+```go
+blueprints.User.InsertBatch = seedlingpgx.InsertBatch[User](
+    `INSERT INTO users (id, company_id, name) VALUES ($1, $2, $3)`,
+    func(v User) []any { return []any{v.ID, v.CompanyID, v.Name} },
+    nil, // keys are preset: read nothing back
+)
+
+func TestTask(t *testing.T) {
+    tx := seedlingpgx.WithTx(t, pool)
+    task := seedling.InsertOne[Task](t, seedlingpgx.NewPipeline(tx)).Root() // one round trip
+    _ = task
+}
+```
+
+A queued statement that fails while being sent early fails that call and is reported again by the next `Flush`, so seedling keeps no record of an insert whose statements were not written. A `Pipeline` is not safe for concurrent use; create one per test.
+
+- Statements are queued in insert order — parents before children, children before parents for cleanup — so foreign keys hold when the database runs them in order
+- `Flush` also runs after a failed callback, so statements queued by earlier callbacks are not left for an unrelated later flush
+- A failed `Flush` fails the insert with `ErrInsertFailed` and keeps none of its records, because seedling cannot tell which statements were written and a record whose insert failed may carry the key of a row that already existed. Insert through a deferring handle inside a transaction, so a failure leaves nothing behind
+- A handle that sends queued statements early, ahead of a statement a callback runs directly, must report a failure of that send from its next `Flush`
+- A failed `Flush` fails a cleanup with `ErrDeleteFailed` and counts none of its deletes as done, so a later `CleanupTracker.CleanupE` retries them
+- Values the database fills in, such as `DEFAULT now()` columns, are not read back by a callback that only queues its statement
+
+### Shared read-only fixtures
+
+Reference data that many tests point at but none changes — a company, a plan catalog — does not need to be inserted per test. `Shared` inserts it once, on the first `Get`, through the handle it was created with, and returns the same record to every later `Get` without touching the database:
+
+```go
+var acme *seedling.Shared[Company]
+
+func TestMain(m *testing.M) {
+    acme = seedling.NewSession[Company](reg).Shared(db, seedling.Set("Name", "acme"))
+    code := m.Run()
+    if err := acme.Close(context.Background()); err != nil {
+        log.Print(err)
+        code = 1
+    }
+    os.Exit(code)
+}
+
+func TestInvite(t *testing.T) {
+    tx := seedling.WithTx(t, db)
+    user := seedling.InsertOne[User](t, tx, seedling.Use("company", acme.Get(t))).Root()
+    _ = user
+}
+```
+
+- Create the fixture on an autocommitting handle such as a `*sql.DB` or `pgxpool.Pool`: seedling does not commit, so only committed rows are visible to tests in their own transactions and on other connections. Tests must not update or delete them, and rows linked to them must be rolled back or cleaned up before `Close`
+- `Close` deletes the rows, children first; every blueprint the fixture inserts needs `Delete` or `DeleteBatch`, checked before anything is inserted. `AutoCleanup` of the test that first calls `Get` does not touch them
+- The fixture is planned in the session's scope or an `InScope` option, otherwise in the process-wide scope, so its unique values never collide with a test's own `TestScope`
+- Each `Get` returns a copy, so a test that changes the value, even through a pointer blueprint, affects no other test. Concurrent first calls insert once; a failed insert is not retried, and `Close` still deletes what it wrote
+- `NewShared[T](db, opts...)` does the same with the package default registry. To share a fixture's parent, pass the parent's `GetE` value through `Use` when creating the child fixture
+
+### Parallel tests
+
+A suite that spends its time waiting on the database finishes sooner when tests wait at the same time. Mark tests `t.Parallel()` and give each its own transaction from a connection pool:
+
+```go
+func TestInvite(t *testing.T) {
+    t.Parallel()
+    tx := seedling.WithTx(t, db) // db is a *sql.DB pool; seedlingpgx.WithTx for a pgxpool.Pool
+    user := seedling.InsertOne[User](t, tx).Root()
+    _ = user
+}
+```
+
+- Registries, the testing APIs, `AutoCleanup`, and `Shared` are safe for concurrent use. Each test plans in its own `TestScope`, so `Unique` values carry the test's namespace and do not collide across tests running at once
+- Each running test holds one connection for its transaction, so allow at least as many open connections as `go test -parallel` (default `GOMAXPROCS`) runs tests at once, and keep the database's `max_connections` above that across packages, which `go test ./...` also runs in parallel (`-p`)
+- `Scope.Seq` restarts at 1 in every test, so it cannot provide primary keys that tests running at once write to the same table. Preset keys for parallel tests should be UUIDs (`Scope.UUID`) or come from the database
+- A `seedlingpgx.Pipeline` is not safe for concurrent use; create one per test from the test's transaction
+- With `AutoCleanup`, committed rows of parallel tests are visible to each other until the tests end; prefer transactions, and keep assertions such as row counts scoped to the test's own records
+
 ## Debugging And Cleanup
 
 - `Plan.DebugString`: inspect the dependency tree before inserts
-- `Plan.DryRunString`: inspect insert order and FK assignments without executing inserts
+- `Plan.DryRunString`: inspect insert order (wave by wave, see [Batch inserts](#batch-inserts)) and FK assignments without executing inserts
 - `Result.DebugString`: inspect inserted nodes with primary-key values
 - `Result.Node(name)`: returns the lexicographically smallest matching node ID when multiple nodes share the same blueprint name
 - `Result.Nodes(name)`: returns all matching nodes in node ID order
-- `Result.Cleanup` / `CleanupE`: delete inserted rows in reverse dependency order when transaction rollback is not available. Every blueprint in the inserted graph must define `Delete` (records supplied through `Use` are skipped); the callbacks are validated up front, so a missing one fails with `ErrDeleteNotDefined` before any row is deleted
+- `Result.Cleanup` / `CleanupE`: delete inserted rows in reverse dependency order when transaction rollback is not available. Every blueprint in the inserted graph must define `Delete` or [`DeleteBatch`](#batch-deletes) (records supplied through `Use` are skipped); the callbacks are validated up front, so a missing one fails with `ErrDeleteNotDefined` before any row is deleted
 - `BatchResult.DebugString`: inspect the full batch execution graph with primary-key values
 - `BatchResult.Node(name)`: searches across the full batch, so use it only when cross-root ambiguity is acceptable
 - `BatchResult.NodeAt(rootIndex, name)` / `NodesForRoot(rootIndex, name)`: inspect one root, its shared ancestors, and the records generated under those ancestors (such as their `HasMany` children) without mixing in sibling roots
-- `BatchResult.Cleanup` / `CleanupE`: delete rows inserted by `InsertMany` or `InsertManyE`; the same `Delete` requirement applies, and cleanup is fail-fast and stops at the first delete error
+- `BatchResult.Cleanup` / `CleanupE`: delete rows inserted by `InsertMany` or `InsertManyE`; the same `Delete` / `DeleteBatch` requirement applies, and cleanup is fail-fast and stops at the first delete error
 - `AutoCleanup` / `CleanupTracker`: record every insert of a test and delete them all when it ends, instead of cleaning up each result (see [Automatic cleanup without transactions](#automatic-cleanup-without-transactions))
 
 ## CLI
@@ -520,7 +678,7 @@ func NewRegistry() *seedling.Registry {
 }
 ```
 
-Wrapping the generated `Defaults` instead of replacing it keeps defaults for columns added later. Because customizations address fields by name, adding a column or relation and regenerating does not break the hand-written file. A new table appears as a new `Blueprints` field and is registered automatically; if its adapter cannot derive `Insert`, `Register` fails with `blueprint "<name>" must have an Insert function` until the hand-written file sets one. No adapter emits an `Insert` that silently succeeds without writing a row.
+Wrapping the generated `Defaults` instead of replacing it keeps defaults for columns added later. Because customizations address fields by name, adding a column or relation and regenerating does not break the hand-written file. A new table appears as a new `Blueprints` field and is registered automatically; if its adapter cannot derive `Insert`, `Register` fails with `blueprint "<name>" must have an Insert or InsertBatch function` until the hand-written file sets one. No adapter emits an `Insert` that silently succeeds without writing a row.
 
 Add `--check` to the generation command in CI to detect a schema change whose output was not regenerated:
 

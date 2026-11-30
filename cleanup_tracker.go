@@ -22,8 +22,8 @@ import (
 // return, before a testing API fails the test, so a partial insert is cleaned
 // up as well. Records passed with [Use] are owned by the caller and never
 // deleted. Before inserting anything, every blueprint the plan inserts is
-// checked for a [Blueprint.Delete] callback; a missing one fails with
-// [ErrDeleteNotDefined] instead of leaving rows behind.
+// checked for a [Blueprint.Delete] or [Blueprint.DeleteBatch] callback; a
+// missing one fails with [ErrDeleteNotDefined] instead of leaving rows behind.
 //
 // A CleanupTracker is safe for concurrent use.
 type CleanupTracker struct {
@@ -212,7 +212,7 @@ func checkDeleteFns(reg *Registry, g *graph.Graph) error {
 		if node.IsProvided {
 			continue
 		}
-		if def, ok := r.byName[node.BlueprintName]; !ok || def.delete == nil {
+		if def, ok := r.byName[node.BlueprintName]; !ok || !def.canDelete() {
 			return fmt.Errorf("auto cleanup: %w", errx.DeleteNotDefined(node.BlueprintName))
 		}
 	}

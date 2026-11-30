@@ -1,61 +1,62 @@
 package graph
 
 import (
-	"container/heap"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/mhiro2/seedling/internal/errx"
 )
 
-// TopoSort returns the nodes in topological order (dependencies first).
+// Waves returns the nodes grouped into dependency waves: the first wave holds
+// the nodes with no dependencies, and every later wave the nodes whose
+// dependencies all sit in earlier waves. Nodes of one wave never depend on
+// each other, so the executor can insert each wave's records of one blueprint
+// together.
+//
+// Within a wave, nodes of the same blueprint are adjacent, blueprints appear
+// in the order their first node was planned, and nodes of one blueprint keep
+// the order they were planned in: the roots of a batch in index order, and
+// the children of a has-many relation in element order.
+//
 // Returns an error if a cycle is detected.
-func (g *Graph) TopoSort() ([]*Node, error) {
-	// Kahn's algorithm
-	// "dependencies" edges point from child to parent (child depends on parent).
-	// We want parents inserted first, so we compute in-degree based on
-	// parent→child direction: a node's in-degree is the number of parents
-	// it depends on (len of its dependencies edges).
-
-	//
-	// Among nodes whose dependencies are all met, the one added to the graph
-	// first comes first, so records are inserted in the order they were
-	// planned: the roots of a batch in index order, and the children of a
-	// has-many relation in element order.
+func (g *Graph) Waves() ([][]*Node, error) {
+	// Kahn's algorithm, one frontier at a time. A node's in-degree is the
+	// number of dependency edges it has; it joins the wave after the one in
+	// which its last dependency was placed.
 	inDegree := make(map[string]int, len(g.nodes))
-	queue := make(nodeHeap, 0, len(g.nodes))
+	var frontier []*Node
 	for _, n := range g.order {
-		// n has edges to its dependencies.
-		// In topological terms, each dependency is a prerequisite.
 		inDegree[n.ID] = len(n.dependencies)
 		if len(n.dependencies) == 0 {
-			heap.Push(&queue, n)
+			frontier = append(frontier, n)
 		}
 	}
 
-	var result []*Node
-	for len(queue) > 0 {
-		n := heap.Pop(&queue).(*Node)
-		result = append(result, n)
+	var waves [][]*Node
+	placed := 0
+	for len(frontier) > 0 {
+		wave := groupByBlueprint(frontier)
+		waves = append(waves, wave)
+		placed += len(wave)
 
-		// For each node that depends on n (dependents edges = nodes where n is a dependency).
-		for _, e := range n.dependents {
-			child := e.Child
-			inDegree[child.ID]--
-			if inDegree[child.ID] == 0 {
-				heap.Push(&queue, child)
+		var next []*Node
+		for _, n := range wave {
+			for _, e := range n.dependents {
+				child := e.Child
+				inDegree[child.ID]--
+				if inDegree[child.ID] == 0 {
+					next = append(next, child)
+				}
 			}
 		}
+		frontier = next
 	}
 
-	if len(result) != len(g.nodes) {
-		resultSet := make(map[string]bool, len(result))
-		for _, n := range result {
-			resultSet[n.ID] = true
-		}
+	if placed != len(g.nodes) {
 		var cycleNodes []string
 		for _, n := range g.order {
-			if !resultSet[n.ID] {
+			if inDegree[n.ID] > 0 {
 				cycleNodes = append(cycleNodes, n.ID)
 			}
 		}
@@ -63,31 +64,31 @@ func (g *Graph) TopoSort() ([]*Node, error) {
 		return nil, fmt.Errorf("topologically sort graph: %w", errx.CycleDetected(cycleNodes))
 	}
 
-	return result, nil
+	return waves, nil
 }
 
-type nodeHeap []*Node
-
-func (h nodeHeap) Len() int {
-	return len(h)
+// TopoSort returns the nodes in topological order (dependencies first): the
+// waves of [Graph.Waves], one after another, which is the order the executor
+// inserts in. Returns an error if a cycle is detected.
+func (g *Graph) TopoSort() ([]*Node, error) {
+	waves, err := g.Waves()
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(waves...), nil
 }
 
-func (h nodeHeap) Less(i, j int) bool {
-	return h[i].seq < h[j].seq
-}
-
-func (h nodeHeap) Swap(i, j int) {
-	h[i], h[j] = h[j], h[i]
-}
-
-func (h *nodeHeap) Push(x any) {
-	*h = append(*h, x.(*Node))
-}
-
-func (h *nodeHeap) Pop() any {
-	old := *h
-	n := len(old)
-	node := old[n-1]
-	*h = old[:n-1]
-	return node
+// groupByBlueprint orders the nodes of one wave by planning order, then makes
+// the nodes of each blueprint adjacent, blueprints in the order their first
+// node was planned.
+func groupByBlueprint(nodes []*Node) []*Node {
+	slices.SortFunc(nodes, func(a, b *Node) int { return a.seq - b.seq })
+	rank := make(map[string]int)
+	for _, n := range nodes {
+		if _, ok := rank[n.BlueprintName]; !ok {
+			rank[n.BlueprintName] = len(rank)
+		}
+	}
+	slices.SortStableFunc(nodes, func(a, b *Node) int { return rank[a.BlueprintName] - rank[b.BlueprintName] })
+	return nodes
 }

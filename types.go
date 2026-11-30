@@ -1,9 +1,12 @@
 package seedling
 
+import "context"
+
 // InsertLog holds information about a single insert operation performed by
 // the executor. Use [WithInsertLog] to receive these entries during execution.
 type InsertLog struct {
-	// Step is the 1-based position in the topological execution order.
+	// Step is the 1-based position in the execution order: wave by wave, the
+	// records of one blueprint in a wave together.
 	Step int
 
 	// Blueprint is the blueprint name of the inserted record.
@@ -44,6 +47,31 @@ type FKBinding struct {
 // Callers and Insert callbacks must agree on the concrete handle type. seedling
 // does not validate or convert db before invoking the callback.
 type DBTX any
+
+// Flusher is implemented by a [DBTX] that defers the statements callbacks
+// queue on it and sends them together, such as seedlingpgx.Pipeline. When the
+// handle an insert or cleanup runs on is a Flusher, seedling calls Flush once
+// after the last callback, so a plan whose callbacks only queue statements
+// reaches the database in a single round trip. Flush also runs when a
+// callback fails, so statements queued by earlier callbacks are not left
+// behind for an unrelated later flush.
+//
+// A Flusher that sends queued statements early, for example ahead of a
+// statement a callback runs directly, must report a failure of that early
+// send from the next Flush, since seedling learns of failures only from it.
+//
+// A failed Flush fails the insert with [ErrInsertFailed] and keeps none of
+// its records, since seedling cannot tell which statements were written:
+// deleting a record whose insert failed could remove a row that already held
+// its key. Run inserts on a deferring handle inside a transaction so a failure
+// leaves nothing behind. A failed Flush fails a cleanup with
+// [ErrDeleteFailed]; cleanup flushes once per result, and a [CleanupTracker]
+// once per recorded insert, and a failed cleanup flush counts none of the
+// deletes it carried as done, so a later [CleanupTracker.CleanupE] retries
+// them.
+type Flusher interface {
+	Flush(ctx context.Context) error
+}
 
 // RelationKind describes the type of relationship between blueprints.
 type RelationKind string

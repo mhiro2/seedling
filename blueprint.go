@@ -67,7 +67,27 @@ type Blueprint[T any] struct {
 	//	Insert: func(ctx context.Context, db seedling.DBTX, v User) (User, error) {
 	//	    return queries.InsertUser(ctx, db.(*sql.DB), v)
 	//	}
+	//
+	// A blueprint needs Insert, InsertBatch, or both.
 	Insert func(ctx context.Context, db DBTX, v T) (T, error)
+
+	// InsertBatch inserts several records in one call, such as one multi-row
+	// INSERT or one pipelined round trip, and returns them in the order given,
+	// each with its primary key populated as Insert would. seedling inserts a
+	// plan wave by wave, each wave holding the records whose parents earlier
+	// waves inserted, and hands InsertBatch every record of the blueprint in a
+	// wave, so an InsertMany of n records costs one call per blueprint and
+	// dependency level instead of n round trips.
+	//
+	//	InsertBatch: func(ctx context.Context, db seedling.DBTX, vs []User) ([]User, error) {
+	//	    return queries.InsertUsers(ctx, db.(*sql.DB), vs)
+	//	}
+	//
+	// When a wave holds a single record and Insert is also set, Insert is used.
+	// A failed call completes none of its records, so make the call atomic,
+	// for example by running the test in a transaction; rows a failed call did
+	// write are not cleaned up.
+	InsertBatch func(ctx context.Context, db DBTX, vs []T) ([]T, error)
 
 	// Delete performs the actual database deletion for a previously inserted record.
 	// This is optional and only required when using [Result.Cleanup] or [Result.CleanupE].
@@ -77,5 +97,22 @@ type Blueprint[T any] struct {
 	//	Delete: func(ctx context.Context, db seedling.DBTX, v User) error {
 	//	    return queries.DeleteUser(ctx, db.(*sql.DB), v.ID)
 	//	}
+	//
+	// Cleanup needs Delete, DeleteBatch, or both.
 	Delete func(ctx context.Context, db DBTX, v T) error
+
+	// DeleteBatch deletes several previously inserted records in one call,
+	// such as one DELETE ... WHERE id = ANY($1). Cleanup deletes a graph wave
+	// by wave in reverse, children first, and hands DeleteBatch every record
+	// of the blueprint in a wave, so tearing down an InsertMany of n records
+	// costs one call per blueprint and level instead of n round trips.
+	//
+	//	DeleteBatch: func(ctx context.Context, db seedling.DBTX, vs []User) error {
+	//	    return queries.DeleteUsers(ctx, db.(*sql.DB), userIDs(vs))
+	//	}
+	//
+	// When a wave holds a single record and Delete is also set, Delete is
+	// used. A failed call counts none of its records as deleted, so a later
+	// cleanup retries all of them.
+	DeleteBatch func(ctx context.Context, db DBTX, vs []T) error
 }

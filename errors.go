@@ -17,8 +17,8 @@ var (
 	// ErrDeleteFailed reports that a blueprint Delete callback failed.
 	ErrDeleteFailed = errx.ErrDeleteFailed
 
-	// ErrDeleteNotDefined reports that a blueprint has no Delete function
-	// but Cleanup was called.
+	// ErrDeleteNotDefined reports that a blueprint has neither a Delete nor
+	// a DeleteBatch function but Cleanup was called.
 	ErrDeleteNotDefined = errx.ErrDeleteNotDefined
 
 	ErrDuplicateBlueprint = errx.ErrDuplicateBlueprint

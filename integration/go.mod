@@ -7,7 +7,8 @@ toolchain go1.26.10
 require (
 	github.com/go-sql-driver/mysql v1.10.2
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/mhiro2/seedling v0.0.0
+	github.com/mhiro2/seedling v0.5.0
+	github.com/mhiro2/seedling/seedlingpgx v0.0.0
 	github.com/testcontainers/testcontainers-go/modules/mysql v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	modernc.org/sqlite v1.62.0
@@ -88,6 +89,9 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/mhiro2/seedling => ../
+replace (
+	github.com/mhiro2/seedling => ../
+	github.com/mhiro2/seedling/seedlingpgx => ../seedlingpgx
+)
 
 tool gotest.tools/gotestsum

@@ -9,7 +9,7 @@ flowchart LR
     A["Public API<br/>InsertOne / Build / InsertMany"] --> B["Option collection<br/>Set / Use / Ref / Omit / When / With"]
     B --> C["planner.Plan<br/>expand relations and validate options"]
     C --> D["graph.Graph<br/>nodes + dependency edges + FK/PK bindings"]
-    D --> E["graph.TopoSort<br/>dependency-first execution order"]
+    D --> E["graph.Waves<br/>dependency waves in execution order"]
     E --> F["executor.Execute<br/>assign FKs and call Blueprint.Insert"]
     F --> G["Result<br/>Root + Nodes + Graph"]
 ```
@@ -108,37 +108,42 @@ Each edge stores one or more field bindings:
 
 This is what lets seedling support composite keys without special executor branches.
 
-The graph must be acyclic. `TopoSort()` uses Kahn's algorithm and returns nodes in the order required for insertion. The graph remembers the order its nodes were planned, and among nodes whose dependencies are all inserted the one planned first goes first, so the roots of an `InsertMany` batch and the children of a `has_many` relation are inserted in index order, and auto-increment keys and timestamps follow it. `Clone()` keeps that order and the order of every node's edges, so each execution of a `Plan` inserts and binds foreign keys exactly as the first did.
+The graph must be acyclic. `Waves()` runs Kahn's algorithm one frontier at a time and returns the nodes in dependency waves: the first wave holds the nodes with no dependencies, and each later wave the nodes whose dependencies all sit in earlier waves, so no node depends on another of its wave. Within a wave, the nodes of one blueprint are adjacent and keep the order they were planned in, and blueprints follow the order their first node was planned, so the roots of an `InsertMany` batch and the children of a `has_many` relation are inserted in index order, and auto-increment keys and timestamps follow it. `TopoSort()` concatenates the waves; snapshots, dry runs, validation, and cleanup all read this one order. `Clone()` keeps that order and the order of every node's edges, so each execution of a `Plan` inserts and binds foreign keys exactly as the first did.
 
 ### 4. Executor
 
 The executor consumes a cloned graph and mutates node values during execution. Before the first insert, it resolves every blueprint and validates node types plus all FK bindings. Referenced parent fields are checked by declared type only, because a parent's `Insert` may still allocate the embedded struct that holds them; the child's own FK field is checked against its value, since nothing populates that between the check and the assignment. This preflight keeps graph-shape errors from appearing after rows have already been created.
 
-After preflight, each node runs in topological order:
+After preflight, the executor walks the waves. Each wave is split into runs of adjacent nodes of one blueprint, and every node of a run goes through these steps:
 
-1. Read referenced values from dependency parents.
+1. Read referenced values from dependency parents, all of which earlier waves inserted.
 2. Assign those values into the child FK fields.
 3. Skip insert when the node is provided via `Use(...)`.
-4. Otherwise call the blueprint's `Insert(ctx, db, value)`.
+4. Otherwise insert it: a blueprint with `InsertBatch` receives every node of the run to insert in one `InsertBatch(ctx, db, values)` call (unless the run inserts a single node and the blueprint also has `Insert`); any other blueprint gets one `Insert(ctx, db, value)` call per node.
 5. Store the inserted value back on the node and in the result map, and keep a copy for cleanup so later inserts cannot change which row `Delete` receives.
+
+Batching by wave is what turns an `InsertMany` of n records from n round trips into one call per blueprint and dependency level. An `InsertBatch` result must have one value per input, in input order, each passing the same nil and type checks as an `Insert` result; a failed call completes none of its nodes, and its `InsertFailedError` carries the relation path of every node it was given.
+
+When the database handle implements `Flusher`, the executor calls `Flush` once after the last callback, also after a failed one, so callbacks may queue their statements on the handle instead of running them. A parent's key reaches its children only through the value its callback returned, so a callback that queues its statement must return a record whose keys were already set, such as a UUID drawn in `Defaults`; with such records the whole plan is sent in one round trip. A failed flush fails the execution and keeps no node in the result: which statements were written is unknown, and deleting a record whose insert failed could remove a row that already held its preset key. A handle that sends queued statements early must therefore report a failed early send from its next `Flush`. Cleanup flushes the same way and marks its nodes deleted only after the flush succeeded.
 
 ```mermaid
 sequenceDiagram
     participant API as Plan.InsertE
     participant G as graph.Graph
     participant X as executor.Execute
-    participant DB as Blueprint.Insert
+    participant DB as Blueprint.Insert / InsertBatch
 
     API->>G: Clone()
     API->>X: Execute(ctx, db, cloned graph)
-    X->>G: TopoSort()
+    X->>G: Waves()
     X->>X: preflight blueprints, node types, and FK bindings
-    loop for each node
+    loop for each wave, for each run of one blueprint
         X->>X: assign referenced parent fields to child FKs
-        alt provided node
-            X->>X: skip insert
-        else generated node
-            X->>DB: Insert(ctx, db, value)
+        alt blueprint has InsertBatch
+            X->>DB: InsertBatch(ctx, db, values of the run)
+            DB-->>X: inserted values with PKs, in order
+        else
+            X->>DB: Insert(ctx, db, value), once per node
             DB-->>X: inserted value with PKs
         end
     end
@@ -153,8 +158,12 @@ Important detail:
 - If execution stops after some inserts succeed, the executor returns those nodes with the error. Its partial graph contains only completed nodes, so `Result.CleanupE` and `BatchResult.CleanupE` never attempt to delete failed or unvisited nodes. That graph keeps the original root when the root completed and has no root otherwise, so `DebugString` never presents an arbitrary surviving node as the root.
 - Binding a pointer key into a nullable `*T` FK allocates storage for the child, so a child's `Insert` writing through its FK cannot rewrite the parent's key.
 - A binding with a converter is checked by both of the converter's types during preflight: the parent field must be assignable to its input, and its output to the FK field. The converter itself runs on the value the parent's `Insert` returned, so it never sees a key the database has not assigned yet. Converting is opt-in per field; there is no implicit conversion between named and underlying types.
-- Cleanup walks the graph in reverse topological order and requires a `Delete` callback on every non-provided blueprint. It validates all callbacks before issuing the first delete, so a missing `Delete` surfaces as `ErrDeleteNotDefined` with no rows removed rather than as a half-finished teardown.
+- Cleanup walks the waves last to first and requires a `Delete` or `DeleteBatch` callback on every non-provided blueprint. It validates all callbacks before issuing the first delete, so a missing one surfaces as `ErrDeleteNotDefined` with no rows removed rather than as a half-finished teardown. Within a wave, the records of a blueprint with `DeleteBatch` go to one call; a failed call marks none of them deleted, so a resumed cleanup retries the whole call.
 - A `CleanupTracker` (from `AutoCleanup` or `WithCleanup`) sits at the public API boundary rather than in the executor. Before `Execute` it checks that every non-provided node's blueprint has `Delete`, so nothing is inserted that it could not remove; right after `Execute` returns, and before a testing wrapper can call `Fatal`, it keeps the same partial graph, delete callbacks, and as-inserted values a `Result` would clean up with. At test end it replays those entries newest first, which keeps records that `Use` an earlier insert ahead of the records they point at. Testing APIs find the tracker by test name, walking up subtest names, the same way they find their `Scope` by test.
+
+### Shared fixtures
+
+`Shared[T]` wraps one `InsertOneE` behind a mutex: the first `Get` runs it with a private `CleanupTracker` bound through `Session.WithCleanup`, so the tracker checks every blueprint for a delete callback before inserting and records even a partial insert. The result's root, or the error, is kept; later calls return `clone.Value` of the root, so no caller can change another's copy. `Close` replays the tracker, which is the same children-first, wave-by-wave cleanup a `Result` runs, and marks the fixture closed. Because the tracker is bound explicitly, the testing APIs' `AutoCleanup` lookup never sees the shared rows.
 
 ### Registry check
 

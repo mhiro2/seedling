@@ -84,7 +84,7 @@ check-licenses-root:
 	$(GO_LICENSES) check ./... $(GO_LICENSES_FLAGS) --ignore=github.com/mhiro2/seedling
 
 check-licenses-integration:
-	cd integration && GOFLAGS=-tags=integration $(GO_LICENSES) check ./... $(GO_LICENSES_FLAGS) --ignore=github.com/mhiro2/seedling/integration
+	cd integration && GOFLAGS=-tags=integration $(GO_LICENSES) check ./... $(GO_LICENSES_FLAGS) --ignore=github.com/mhiro2/seedling/integration --ignore=github.com/mhiro2/seedling/seedlingpgx
 
 check-licenses-seedlingpgx:
 	cd seedlingpgx && $(GO_LICENSES) check ./... $(GO_LICENSES_FLAGS) --ignore=github.com/mhiro2/seedling/seedlingpgx

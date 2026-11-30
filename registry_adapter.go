@@ -72,14 +72,15 @@ func toBlueprintDef(def *blueprintDef, scope *Scope) *planner.BlueprintDef {
 		}
 	}
 	return &planner.BlueprintDef{
-		Name:      def.name,
-		Table:     def.table,
-		PKFields:  cloneStrings(def.pkFields),
-		Relations: rels,
-		Defaults:  func() any { return def.defaults(scope) },
-		NewRand:   scope.Rand,
-		Insert:    def.insert,
-		Delete:    def.delete,
-		ModelType: def.modelType,
+		Name:        def.name,
+		Table:       def.table,
+		PKFields:    cloneStrings(def.pkFields),
+		Relations:   rels,
+		Defaults:    func() any { return def.defaults(scope) },
+		NewRand:     scope.Rand,
+		Insert:      def.insert,
+		InsertBatch: def.insertBatch,
+		Delete:      def.delete,
+		ModelType:   def.modelType,
 	}
 }

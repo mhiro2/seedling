@@ -29,15 +29,17 @@ type relationDef struct {
 
 // blueprintDef is a type-erased wrapper around Blueprint[T].
 type blueprintDef struct {
-	name      string
-	table     string
-	pkFields  []string
-	relations []relationDef
-	traits    map[string][]Option
-	defaults  func(*Scope) any
-	insert    func(ctx context.Context, db, v any) (any, error)
-	delete    func(ctx context.Context, db, v any) error
-	modelType reflect.Type
+	name        string
+	table       string
+	pkFields    []string
+	relations   []relationDef
+	traits      map[string][]Option
+	defaults    func(*Scope) any
+	insert      func(ctx context.Context, db, v any) (any, error)
+	insertBatch func(ctx context.Context, db any, vs []any) ([]any, error)
+	delete      func(ctx context.Context, db, v any) error
+	deleteBatch func(ctx context.Context, db any, vs []any) error
+	modelType   reflect.Type
 }
 
 // Registry stores registered blueprints independently from the package default registry.
@@ -120,8 +122,8 @@ func registerTyped[T any](r *registry, bp Blueprint[T]) error {
 	if bp.Name == "" {
 		return fmt.Errorf("%w: blueprint Name must not be empty", errx.ErrInvalidOption)
 	}
-	if bp.Insert == nil {
-		return fmt.Errorf("%w: blueprint %q must have an Insert function", errx.ErrInvalidOption, bp.Name)
+	if bp.Insert == nil && bp.InsertBatch == nil {
+		return fmt.Errorf("%w: blueprint %q must have an Insert or InsertBatch function", errx.ErrInvalidOption, bp.Name)
 	}
 
 	modelType := reflect.TypeFor[T]()
@@ -171,10 +173,37 @@ func registerTyped[T any](r *registry, bp Blueprint[T]) error {
 		return fmt.Errorf("%w: Go type %v is already registered under a different blueprint name; define a distinct Go type to register another blueprint", errx.ErrDuplicateBlueprint, modelType)
 	}
 
+	var insertFn func(ctx context.Context, db, v any) (any, error)
+	if bp.Insert != nil {
+		insertFn = func(ctx context.Context, db, v any) (any, error) {
+			return bp.Insert(ctx, db, v.(T))
+		}
+	}
+	var insertBatchFn func(ctx context.Context, db any, vs []any) ([]any, error)
+	if bp.InsertBatch != nil {
+		insertBatchFn = func(ctx context.Context, db any, vs []any) ([]any, error) {
+			inserted, err := bp.InsertBatch(ctx, db, typedValues[T](vs))
+			if err != nil {
+				return nil, err
+			}
+			out := make([]any, len(inserted))
+			for i, v := range inserted {
+				out[i] = v
+			}
+			return out, nil
+		}
+	}
+
 	var deleteFn func(ctx context.Context, db, v any) error
 	if bp.Delete != nil {
 		deleteFn = func(ctx context.Context, db, v any) error {
 			return bp.Delete(ctx, db, v.(T))
+		}
+	}
+	var deleteBatchFn func(ctx context.Context, db any, vs []any) error
+	if bp.DeleteBatch != nil {
+		deleteBatchFn = func(ctx context.Context, db any, vs []any) error {
+			return bp.DeleteBatch(ctx, db, typedValues[T](vs))
 		}
 	}
 
@@ -202,15 +231,29 @@ func registerTyped[T any](r *registry, bp Blueprint[T]) error {
 			var z T
 			return z
 		},
-		insert: func(ctx context.Context, db, v any) (any, error) {
-			return bp.Insert(ctx, db, v.(T))
-		},
-		delete: deleteFn,
+		insert:      insertFn,
+		insertBatch: insertBatchFn,
+		delete:      deleteFn,
+		deleteBatch: deleteBatchFn,
 	}
 
 	r.byName[bp.Name] = def
 	r.byType[modelType] = def
 	return nil
+}
+
+// typedValues converts the type-erased values of a batch callback to T.
+func typedValues[T any](vs []any) []T {
+	typed := make([]T, len(vs))
+	for i, v := range vs {
+		typed[i] = v.(T)
+	}
+	return typed
+}
+
+// canDelete reports whether the blueprint can delete its records.
+func (d *blueprintDef) canDelete() bool {
+	return d.delete != nil || d.deleteBatch != nil
 }
 
 func resolveRegistry(r *Registry) *Registry {
