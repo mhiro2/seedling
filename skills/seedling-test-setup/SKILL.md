@@ -55,7 +55,7 @@ t.Cleanup(func() { result.Cleanup(t, db) })
 
 `Cleanup` uses a bounded context that remains active while test cleanup callbacks run. Its budget follows the test deadline; `seedling.WithCleanupTimeout(d)` overrides it.
 
-`Cleanup` / `CleanupE` require a `Delete` callback on every blueprint in the inserted graph (root and all auto-inserted parents; `Use`'d records are exempt). All callbacks are checked before any row is removed, so a missing one fails with `ErrDeleteNotDefined` without deleting anything. `seedling-gen` emits `Delete` for `gorm` and `ent` always, and for `sqlc` only when the queries define a unique `Delete<Table>` / `Delete<Model>` query; `sql` and `atlas` output has no `Delete`, so write it by hand before relying on `Cleanup`.
+`Cleanup` / `CleanupE` require a `Delete` or `DeleteBatch` callback on every blueprint in the inserted graph (root and all auto-inserted parents; `Use`'d records are exempt). `DeleteBatch func(ctx, db, []T) error` receives every record of the blueprint in one dependency wave, so large batches clean up in a few calls. All callbacks are checked before any row is removed, so a missing one fails with `ErrDeleteNotDefined` without deleting anything. `seedling-gen` emits `Delete` for `gorm` and `ent` always, and for `sqlc` only when the queries define a unique `Delete<Table>` / `Delete<Model>` query; `sql` and `atlas` output has no `Delete`, so write it by hand before relying on `Cleanup`.
 
 When using transaction rollback (recommended), explicit cleanup is unnecessary.
 

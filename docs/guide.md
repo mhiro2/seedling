@@ -274,7 +274,7 @@ After `AutoCleanup(t, db)`, every testing API for `t` and its subtests — `Inse
 
 - Records are recorded as soon as their `Insert` returns, before a failing insert fails the test, so a partial insert is deleted as well
 - Records passed with `Use` belong to the caller and are never deleted
-- Every blueprint a plan inserts must define `Delete`; this is checked before anything is inserted, so a missing callback fails with `ErrDeleteNotDefined` instead of leaving rows behind
+- Every blueprint a plan inserts must define `Delete` or `DeleteBatch`; this is checked before anything is inserted, so a missing callback fails with `ErrDeleteNotDefined` instead of leaving rows behind
 - Subtest records are deleted when the test that called `AutoCleanup` finishes. Subtests are found by name, so avoid parallel sibling subtests whose own names contain `/`, such as `group/other` next to `group`. Calling `AutoCleanup` twice for one test fails the test
 - Inserts running concurrently are deleted in the reverse of the order they started, so a record that uses one created by an insert still in progress is deleted first
 - The error-returning APIs record only when given the tracker: `seedling.WithCleanup(tracker)` as an option, `Session.WithCleanup(tracker)`, or `Scenario.WithCleanup(tracker)`
@@ -397,6 +397,26 @@ blueprints.User.InsertBatch = func(ctx context.Context, db seedling.DBTX, vs []U
 - A failed call completes none of its records: the partial result and `AutoCleanup` keep only the records of earlier calls, so make the call atomic, for example by running the test in a transaction. `InsertFailedError.Paths` lists every record of the failed call
 - Within a wave, records of one blueprint are inserted together in the order they were planned — the roots of an `InsertMany` in index order — and blueprints follow the order their first record was planned. `Plan.DryRunString` and `WithInsertLog` show this order
 
+### Batch deletes
+
+`Result.Cleanup` and `AutoCleanup` delete a graph wave by wave in reverse, children first. A blueprint with a `DeleteBatch` callback receives every record of it in a wave in one call:
+
+```go
+blueprints.User.DeleteBatch = func(ctx context.Context, db seedling.DBTX, vs []User) error {
+    ids := make([]int64, len(vs))
+    for i, v := range vs {
+        ids[i] = v.ID
+    }
+    _, err := db.(*sql.DB).ExecContext(ctx, `DELETE FROM users WHERE id = ANY($1)`, ids)
+    return err
+}
+```
+
+- Cleanup accepts `Delete`, `DeleteBatch`, or both on every blueprint it deletes; with both, a wave holding a single record of the blueprint uses `Delete`
+- A failed call counts none of its records as deleted, so a later `CleanupTracker.CleanupE` retries the whole call
+
+Committed rows plus cleanup still cost more than a rolled-back transaction: prefer [`WithTx`](#transaction-auto-rollback) whenever the code under test can share the test's connection.
+
 ## Debugging And Cleanup
 
 - `Plan.DebugString`: inspect the dependency tree before inserts
@@ -404,11 +424,11 @@ blueprints.User.InsertBatch = func(ctx context.Context, db seedling.DBTX, vs []U
 - `Result.DebugString`: inspect inserted nodes with primary-key values
 - `Result.Node(name)`: returns the lexicographically smallest matching node ID when multiple nodes share the same blueprint name
 - `Result.Nodes(name)`: returns all matching nodes in node ID order
-- `Result.Cleanup` / `CleanupE`: delete inserted rows in reverse dependency order when transaction rollback is not available. Every blueprint in the inserted graph must define `Delete` (records supplied through `Use` are skipped); the callbacks are validated up front, so a missing one fails with `ErrDeleteNotDefined` before any row is deleted
+- `Result.Cleanup` / `CleanupE`: delete inserted rows in reverse dependency order when transaction rollback is not available. Every blueprint in the inserted graph must define `Delete` or [`DeleteBatch`](#batch-deletes) (records supplied through `Use` are skipped); the callbacks are validated up front, so a missing one fails with `ErrDeleteNotDefined` before any row is deleted
 - `BatchResult.DebugString`: inspect the full batch execution graph with primary-key values
 - `BatchResult.Node(name)`: searches across the full batch, so use it only when cross-root ambiguity is acceptable
 - `BatchResult.NodeAt(rootIndex, name)` / `NodesForRoot(rootIndex, name)`: inspect one root, its shared ancestors, and the records generated under those ancestors (such as their `HasMany` children) without mixing in sibling roots
-- `BatchResult.Cleanup` / `CleanupE`: delete rows inserted by `InsertMany` or `InsertManyE`; the same `Delete` requirement applies, and cleanup is fail-fast and stops at the first delete error
+- `BatchResult.Cleanup` / `CleanupE`: delete rows inserted by `InsertMany` or `InsertManyE`; the same `Delete` / `DeleteBatch` requirement applies, and cleanup is fail-fast and stops at the first delete error
 - `AutoCleanup` / `CleanupTracker`: record every insert of a test and delete them all when it ends, instead of cleaning up each result (see [Automatic cleanup without transactions](#automatic-cleanup-without-transactions))
 
 ## CLI

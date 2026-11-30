@@ -47,7 +47,7 @@ func DeleteFailed(blueprint string, err error) error {
 }
 
 func DeleteNotDefined(blueprint string) error {
-	return fmt.Errorf("%w: blueprint %q has no Delete function; define Blueprint.Delete to use Cleanup", ErrDeleteNotDefined, blueprint)
+	return fmt.Errorf("%w: blueprint %q has no Delete or DeleteBatch function; define one to use Cleanup", ErrDeleteNotDefined, blueprint)
 }
 
 func TooManyNodes(limit int) error {
