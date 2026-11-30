@@ -312,3 +312,55 @@ func TestPipeline_NextFlushReportsFailureOfOwnStatementInCarryingBatch(t *testin
 		t.Fatalf("got %v, want the next Flush to report the rolled-back batch", flushErr)
 	}
 }
+
+func TestPipeline_NextFlushReportsFailureSeenThroughQueryRows(t *testing.T) {
+	// Arrange
+	rowsErr := errors.New("canceling statement due to statement timeout")
+	h := &stubHandle{stubSender: stubSender{rowsErr: rowsErr}}
+	p := seedlingpgx.NewPipeline(h)
+	p.Queue("DELETE queued child")
+	b := &pgx.Batch{}
+	b.Queue("SELECT own rows")
+
+	// Act
+	results := p.SendBatch(t.Context(), b)
+	rows, queryErr := results.Query()
+	for rows.Next() {
+	}
+	rows.Close()
+	_ = results.Close()
+	flushErr := p.Flush(t.Context())
+
+	// Assert
+	if queryErr != nil {
+		t.Fatalf("Query: %v", queryErr)
+	}
+	if !errors.Is(flushErr, rowsErr) {
+		t.Fatalf("got %v, want the rows' failure from the next Flush", flushErr)
+	}
+}
+
+func TestPipeline_ReportsACarryingBatchFailureOnce(t *testing.T) {
+	// Arrange
+	closeErr := errors.New("foreign key violation")
+	h := &stubHandle{stubSender: stubSender{closeErr: closeErr}}
+	p := seedlingpgx.NewPipeline(h)
+	p.Queue("DELETE queued child")
+	b := &pgx.Batch{}
+	b.Queue("DELETE own parent")
+	results := p.SendBatch(t.Context(), b)
+
+	// Act
+	_ = results.Close()
+	firstFlush := p.Flush(t.Context())
+	_ = results.Close() // pgx returns the same error again
+	secondFlush := p.Flush(t.Context())
+
+	// Assert
+	if !errors.Is(firstFlush, closeErr) {
+		t.Fatalf("got %v, want the batch failure", firstFlush)
+	}
+	if secondFlush != nil {
+		t.Fatalf("got %v, want the failure reported once", secondFlush)
+	}
+}

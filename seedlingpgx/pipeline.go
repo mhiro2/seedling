@@ -181,20 +181,25 @@ func (p *Pipeline) takePending() *pgx.Batch {
 // pipelineResults hides the results of the queued statements a SendBatch
 // carried in front of the caller's batch. The batch runs as one transaction,
 // so a failure anywhere in it means the queued statements were not written
-// either; every failure it reports is remembered for the pipeline's next
-// Flush.
+// either. The first failure it reports, through its own methods or the rows
+// it returns, is remembered for the pipeline's next Flush; later failures of
+// the same batch, such as Close returning the same error again, are not, so
+// Flush reports a batch once.
 type pipelineResults struct {
 	pgx.BatchResults
-	pipeline *Pipeline
-	deferred int // queued statement results not read yet
-	err      error
+	pipeline   *Pipeline
+	deferred   int // queued statement results not read yet
+	err        error
+	remembered bool // a failure of this batch was handed to the pipeline
 }
 
-// remember records err, when non-nil, for the pipeline's next Flush.
+// remember records the batch's first failure for the pipeline's next Flush.
 func (r *pipelineResults) remember(err error) {
-	if err != nil {
-		r.pipeline.sendErr = fmt.Errorf("seedlingpgx: batch carrying queued statements: %w", err)
+	if err == nil || r.remembered {
+		return
 	}
+	r.remembered = true
+	r.pipeline.sendErr = fmt.Errorf("seedlingpgx: batch carrying queued statements: %w", err)
 }
 
 func (r *pipelineResults) skipDeferred() error {
@@ -229,7 +234,7 @@ func (r *pipelineResults) Query() (pgx.Rows, error) {
 		r.remember(err)
 		return nil, fmt.Errorf("seedlingpgx: query: %w", err)
 	}
-	return rows, nil
+	return rememberRows{Rows: rows, results: r}, nil
 }
 
 func (r *pipelineResults) QueryRow() pgx.Row {
@@ -243,6 +248,30 @@ func (r *pipelineResults) Close() error {
 	err := r.BatchResults.Close()
 	r.remember(err)
 	return err //nolint:wrapcheck // the batch's own error, as pgx reports it
+}
+
+// rememberRows remembers a failure observed through rows of a batch that
+// carried queued statements.
+type rememberRows struct {
+	pgx.Rows
+	results *pipelineResults
+}
+
+func (r rememberRows) Scan(dest ...any) error {
+	err := r.Rows.Scan(dest...)
+	r.results.remember(err)
+	return err //nolint:wrapcheck // the rows' own error, as pgx reports it
+}
+
+func (r rememberRows) Err() error {
+	err := r.Rows.Err()
+	r.results.remember(err)
+	return err //nolint:wrapcheck // the rows' own error, as pgx reports it
+}
+
+func (r rememberRows) Close() {
+	r.Rows.Close()
+	r.results.remember(r.Rows.Err())
 }
 
 // rememberRow remembers a failed Scan of a row from a batch that carried

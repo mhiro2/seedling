@@ -28,6 +28,7 @@ type stubSender struct {
 	execErrs []error // error for each statement, in order; nil entries succeed
 	closeErr error
 	closed   int
+	rowsErr  error // error the rows of a Query report from Err
 }
 
 func (s *stubSender) SendBatch(_ context.Context, b *pgx.Batch) pgx.BatchResults {
@@ -53,9 +54,22 @@ func (r *stubResults) Exec() (pgconn.CommandTag, error) {
 	return pgconn.NewCommandTag("INSERT 0 1"), r.stmtErr()
 }
 
-func (*stubResults) Query() (pgx.Rows, error) {
-	return nil, errStubPgxUnsupported
+func (r *stubResults) Query() (pgx.Rows, error) {
+	if err := r.stmtErr(); err != nil {
+		return nil, err
+	}
+	return stubRows{err: r.sender.rowsErr}, nil
 }
+
+// stubRows is an empty result set whose Err reports err.
+type stubRows struct {
+	pgx.Rows
+	err error
+}
+
+func (stubRows) Next() bool   { return false }
+func (stubRows) Close()       {}
+func (r stubRows) Err() error { return r.err }
 
 func (r *stubResults) QueryRow() pgx.Row {
 	i := r.next
