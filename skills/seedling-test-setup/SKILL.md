@@ -219,6 +219,19 @@ func TestUser(t *testing.T) {
 
 When records carry preset keys (e.g. `ID: s.UUID()` in `Defaults`), build `InsertBatch` with a nil scan and insert through `seedlingpgx.NewPipeline(tx)`: callbacks only queue statements, and seedling flushes once, so a whole `InsertOne` / `InsertMany` is one round trip. One `Pipeline` per test; it is not safe for concurrent use.
 
+## Shared read-only fixtures
+
+For reference data many tests point at but none changes, insert it once per package instead of once per test:
+
+```go
+acme := seedling.NewSession[Company](reg).Shared(db, seedling.Set("Name", "acme")) // in TestMain
+company := acme.Get(t) // first call inserts through db (use an autocommitting *sql.DB / pool); later calls return a copy
+seedling.InsertOne[User](t, tx, seedling.Use("company", company))
+// TestMain, after m.Run(): acme.Close(ctx) deletes the rows (needs Delete or DeleteBatch)
+```
+
+Tests must not modify shared rows, and rows linked to them must be rolled back before `Close`.
+
 ## Accessing related records from results
 
 ```go

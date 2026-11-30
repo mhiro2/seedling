@@ -480,6 +480,36 @@ A queued statement that fails while being sent early fails that call and is repo
 - A failed `Flush` fails a cleanup with `ErrDeleteFailed` and counts none of its deletes as done, so a later `CleanupTracker.CleanupE` retries them
 - Values the database fills in, such as `DEFAULT now()` columns, are not read back by a callback that only queues its statement
 
+### Shared read-only fixtures
+
+Reference data that many tests point at but none changes — a company, a plan catalog — does not need to be inserted per test. `Shared` inserts it once, on the first `Get`, through the handle it was created with, and returns the same record to every later `Get` without touching the database:
+
+```go
+var acme *seedling.Shared[Company]
+
+func TestMain(m *testing.M) {
+    acme = seedling.NewSession[Company](reg).Shared(db, seedling.Set("Name", "acme"))
+    code := m.Run()
+    if err := acme.Close(context.Background()); err != nil {
+        log.Print(err)
+        code = 1
+    }
+    os.Exit(code)
+}
+
+func TestInvite(t *testing.T) {
+    tx := seedling.WithTx(t, db)
+    user := seedling.InsertOne[User](t, tx, seedling.Use("company", acme.Get(t))).Root()
+    _ = user
+}
+```
+
+- Create the fixture on an autocommitting handle such as a `*sql.DB` or `pgxpool.Pool`: seedling does not commit, so only committed rows are visible to tests in their own transactions and on other connections. Tests must not update or delete them, and rows linked to them must be rolled back or cleaned up before `Close`
+- `Close` deletes the rows, children first; every blueprint the fixture inserts needs `Delete` or `DeleteBatch`, checked before anything is inserted. `AutoCleanup` of the test that first calls `Get` does not touch them
+- The fixture is planned in the session's scope or an `InScope` option, otherwise in the process-wide scope, so its unique values never collide with a test's own `TestScope`
+- Each `Get` returns a copy, so a test that changes the value, even through a pointer blueprint, affects no other test. Concurrent first calls insert once; a failed insert is not retried, and `Close` still deletes what it wrote
+- `NewShared[T](db, opts...)` does the same with the package default registry. To share a fixture's parent, pass the parent's `GetE` value through `Use` when creating the child fixture
+
 ## Debugging And Cleanup
 
 - `Plan.DebugString`: inspect the dependency tree before inserts
