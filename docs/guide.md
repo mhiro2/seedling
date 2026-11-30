@@ -343,7 +343,7 @@ seedling does not generate SQL at runtime. Your blueprint owns the `Insert` and 
 
 - sqlc: map `Insert` callbacks to generated query methods. Prefer `seedling-gen sqlc --config ...` for automatic setup. It generates `Insert` from the query that returns the table's model, such as a `:one` query with `RETURNING *`, and leaves it unset for the hand-written file when the `Insert<Table>` / `Create<Table>` query is `:exec` or `:execresult`, as is usual on MySQL
 - `database/sql`: pass `*sql.DB` or `*sql.Tx`
-- pgx: pass your pool or transaction handle, or use `github.com/mhiro2/seedling/seedlingpgx` for rollback-on-cleanup helpers
+- pgx: pass your pool or transaction handle, or use `github.com/mhiro2/seedling/seedlingpgx` for rollback-on-cleanup helpers and [pipelined batch callbacks](#pipelined-batches-with-pgx)
 - GORM: use the `gorm` subcommand to generate blueprints with `gorm.DB`-based Insert/Delete callbacks
 - ent: generate the Ent client first, then use the `ent` subcommand to generate `Blueprint[*ent.X]` definitions with fluent builder Insert/Delete callbacks. The command resolves field names, mixin fields, custom entc acronyms, setter parameter types, and ID types from the package named by `--import-path`, and rejects missing or incompatible generated signatures. A singular edge (`Unique` or `Required`) must expose its FK with `.Field(...)` on whichever schema holds the column, and the opposite side of a one-to-one needs nothing; nillable fields use the generated `SetNillableX` builder methods, while optional non-nillable foreign keys, and an `id` field the schema declares, are left unset when their value is zero, so the field's `Default` (such as `uuid.New`) or the database's auto-increment applies
 - Atlas HCL: use the `atlas` subcommand to generate blueprints from Atlas schema definitions
@@ -396,6 +396,26 @@ blueprints.User.InsertBatch = func(ctx context.Context, db seedling.DBTX, vs []U
 - A blueprint may define `Insert`, `InsertBatch`, or both. With both, a wave holding a single record of the blueprint uses `Insert`
 - A failed call completes none of its records: the partial result and `AutoCleanup` keep only the records of earlier calls, so make the call atomic, for example by running the test in a transaction. `InsertFailedError.Paths` lists every record of the failed call
 - Within a wave, records of one blueprint are inserted together in the order they were planned — the roots of an `InsertMany` in index order — and blueprints follow the order their first record was planned. `Plan.DryRunString` and `WithInsertLog` show this order
+
+### Pipelined batches with pgx
+
+With pgx, `seedlingpgx.InsertBatch` and `seedlingpgx.DeleteBatch` build these callbacks from the single-row statements `Insert` and `Delete` already run. Each record gets its own statement, and the whole call is sent as one pipelined `pgx.Batch`, so rows come back matched to their records without relying on the order of a multi-row `RETURNING`:
+
+```go
+blueprints.User.InsertBatch = seedlingpgx.InsertBatch(
+    `INSERT INTO users (company_id, name) VALUES ($1, $2) RETURNING id`,
+    func(v User) []any { return []any{v.CompanyID, v.Name} },
+    func(row pgx.Row, v User) (User, error) { return v, row.Scan(&v.ID) },
+)
+blueprints.User.DeleteBatch = seedlingpgx.DeleteBatch(
+    `DELETE FROM users WHERE id = $1`,
+    func(v User) []any { return []any{v.ID} },
+)
+```
+
+- The callbacks need a handle with `SendBatch` — a `pgx.Tx`, `*pgx.Conn`, or `*pgxpool.Pool` — and fail with `seedlingpgx.ErrNotBatchSender` otherwise
+- A nil scan function executes each statement and returns the records as given, for tables whose keys the records already carry
+- pgx sends a batch as one implicit transaction, and inside a transaction a failed statement aborts it, so a failed statement leaves none of the call's rows behind. An error from the scan function after its statement succeeded does not undo the batch, and outside a transaction those rows stay written without being recorded for cleanup, so keep scan to scanning the `RETURNING` columns or run the test in a transaction
 
 ### Batch deletes
 

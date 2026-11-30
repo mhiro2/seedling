@@ -311,7 +311,7 @@ The [Guide](./docs/guide.md#debugging-and-cleanup) lists the full set of debuggi
 - [batch-insert](./examples/batch-insert): batch inserts with shared `Ref` dependencies and per-row `SeqRef` overrides
 - [with-tx](./examples/with-tx): `database/sql` transaction helper with `seedling.WithTx`
 - [sqlc](./examples/sqlc): wire blueprints to sqlc-generated query code
-- pgx transactions: use `github.com/mhiro2/seedling/seedlingpgx` with `pgxpool.Pool` or `*pgx.Conn`
+- pgx transactions and pipelined batches: use `github.com/mhiro2/seedling/seedlingpgx` with `pgxpool.Pool` or `*pgx.Conn`
 - GORM / ent / Atlas: use the `seedling-gen gorm`, `seedling-gen ent`, or `seedling-gen atlas` subcommands to generate blueprints from your existing schema definitions. Run entc first: the Ent adapter verifies exact field and builder signatures against the generated package supplied with `--import-path`
 
 ## 📚 Learn More

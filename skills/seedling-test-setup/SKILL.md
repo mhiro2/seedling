@@ -215,6 +215,8 @@ func TestUser(t *testing.T) {
 }
 ```
 
+`seedlingpgx.InsertBatch(query, args, scan)` and `seedlingpgx.DeleteBatch(query, args)` turn the single-row SQL of `Insert` / `Delete` into `InsertBatch` / `DeleteBatch` callbacks that pipeline one statement per record in a single round trip.
+
 ## Accessing related records from results
 
 ```go
