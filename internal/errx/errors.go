@@ -3,6 +3,7 @@ package errx
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -28,10 +29,12 @@ func TypeMismatch(field, expected, got string) error {
 	return fmt.Errorf("%w: field %q expects %s but got %s", ErrTypeMismatch, field, expected, got)
 }
 
-func InsertFailed(blueprint, path string, err error) error {
+// InsertFailed reports a failed Insert or InsertBatch call. paths holds the
+// relation path of every record the call was given, in the order passed.
+func InsertFailed(blueprint string, paths []string, err error) error {
 	return &InsertFailedError{
 		blueprint: blueprint,
-		path:      path,
+		paths:     paths,
 		err:       err,
 	}
 }
@@ -132,7 +135,7 @@ func UseTypeMismatch(relation, expected, got string) error {
 //	}
 type InsertFailedError struct {
 	blueprint string
-	path      string
+	paths     []string
 	err       error
 }
 
@@ -140,14 +143,29 @@ type InsertFailedError struct {
 func (e *InsertFailedError) Blueprint() string { return e.blueprint }
 
 // Path returns the relation path from the root record to the record whose
-// Insert callback failed, such as task.project.company.
-func (e *InsertFailedError) Path() string { return e.path }
+// Insert callback failed, such as task.project.company. For a failed
+// InsertBatch call it is the path of the first record of the batch; Paths
+// returns them all.
+func (e *InsertFailedError) Path() string {
+	if len(e.paths) == 0 {
+		return ""
+	}
+	return e.paths[0]
+}
+
+// Paths returns the relation paths of every record the failed callback was
+// given: one for Insert, the whole batch for InsertBatch.
+func (e *InsertFailedError) Paths() []string { return slices.Clone(e.paths) }
 
 func (e *InsertFailedError) Error() string {
-	if e.path == "" || e.path == e.blueprint {
+	if len(e.paths) > 1 {
+		return fmt.Sprintf("%s: blueprint %q batch of %d at %s: %v", ErrInsertFailed, e.blueprint, len(e.paths), strings.Join(e.paths, ", "), e.err)
+	}
+	path := e.Path()
+	if path == "" || path == e.blueprint {
 		return fmt.Sprintf("%s: blueprint %q: %v", ErrInsertFailed, e.blueprint, e.err)
 	}
-	return fmt.Sprintf("%s: blueprint %q at %s: %v", ErrInsertFailed, e.blueprint, e.path, e.err)
+	return fmt.Sprintf("%s: blueprint %q at %s: %v", ErrInsertFailed, e.blueprint, path, e.err)
 }
 
 func (e *InsertFailedError) Unwrap() []error {

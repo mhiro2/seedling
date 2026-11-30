@@ -27,8 +27,12 @@ type BlueprintDef struct {
 	Defaults  func() any
 	NewRand   func() *rand.Rand // source for Generate options without WithRand; nil uses a fixed seed
 	Insert    func(ctx context.Context, db, v any) (any, error)
-	Delete    func(ctx context.Context, db, v any) error
-	ModelType reflect.Type
+	// InsertBatch inserts several records of the blueprint in one call and
+	// returns them in the order given. Nil when the blueprint inserts one
+	// record at a time.
+	InsertBatch func(ctx context.Context, db any, vs []any) ([]any, error)
+	Delete      func(ctx context.Context, db, v any) error
+	ModelType   reflect.Type
 }
 
 // RelationDef is the planner's view of a relation.

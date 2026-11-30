@@ -9,7 +9,7 @@ flowchart LR
     A["Public API<br/>InsertOne / Build / InsertMany"] --> B["Option collection<br/>Set / Use / Ref / Omit / When / With"]
     B --> C["planner.Plan<br/>expand relations and validate options"]
     C --> D["graph.Graph<br/>nodes + dependency edges + FK/PK bindings"]
-    D --> E["graph.TopoSort<br/>dependency-first execution order"]
+    D --> E["graph.Waves<br/>dependency waves in execution order"]
     E --> F["executor.Execute<br/>assign FKs and call Blueprint.Insert"]
     F --> G["Result<br/>Root + Nodes + Graph"]
 ```
@@ -108,37 +108,40 @@ Each edge stores one or more field bindings:
 
 This is what lets seedling support composite keys without special executor branches.
 
-The graph must be acyclic. `TopoSort()` uses Kahn's algorithm and returns nodes in the order required for insertion. The graph remembers the order its nodes were planned, and among nodes whose dependencies are all inserted the one planned first goes first, so the roots of an `InsertMany` batch and the children of a `has_many` relation are inserted in index order, and auto-increment keys and timestamps follow it. `Clone()` keeps that order and the order of every node's edges, so each execution of a `Plan` inserts and binds foreign keys exactly as the first did.
+The graph must be acyclic. `Waves()` runs Kahn's algorithm one frontier at a time and returns the nodes in dependency waves: the first wave holds the nodes with no dependencies, and each later wave the nodes whose dependencies all sit in earlier waves, so no node depends on another of its wave. Within a wave, the nodes of one blueprint are adjacent and keep the order they were planned in, and blueprints follow the order their first node was planned, so the roots of an `InsertMany` batch and the children of a `has_many` relation are inserted in index order, and auto-increment keys and timestamps follow it. `TopoSort()` concatenates the waves; snapshots, dry runs, validation, and cleanup all read this one order. `Clone()` keeps that order and the order of every node's edges, so each execution of a `Plan` inserts and binds foreign keys exactly as the first did.
 
 ### 4. Executor
 
 The executor consumes a cloned graph and mutates node values during execution. Before the first insert, it resolves every blueprint and validates node types plus all FK bindings. Referenced parent fields are checked by declared type only, because a parent's `Insert` may still allocate the embedded struct that holds them; the child's own FK field is checked against its value, since nothing populates that between the check and the assignment. This preflight keeps graph-shape errors from appearing after rows have already been created.
 
-After preflight, each node runs in topological order:
+After preflight, the executor walks the waves. Each wave is split into runs of adjacent nodes of one blueprint, and every node of a run goes through these steps:
 
-1. Read referenced values from dependency parents.
+1. Read referenced values from dependency parents, all of which earlier waves inserted.
 2. Assign those values into the child FK fields.
 3. Skip insert when the node is provided via `Use(...)`.
-4. Otherwise call the blueprint's `Insert(ctx, db, value)`.
+4. Otherwise insert it: a blueprint with `InsertBatch` receives every node of the run to insert in one `InsertBatch(ctx, db, values)` call (unless the run inserts a single node and the blueprint also has `Insert`); any other blueprint gets one `Insert(ctx, db, value)` call per node.
 5. Store the inserted value back on the node and in the result map, and keep a copy for cleanup so later inserts cannot change which row `Delete` receives.
+
+Batching by wave is what turns an `InsertMany` of n records from n round trips into one call per blueprint and dependency level. An `InsertBatch` result must have one value per input, in input order, each passing the same nil and type checks as an `Insert` result; a failed call completes none of its nodes, and its `InsertFailedError` carries the relation path of every node it was given.
 
 ```mermaid
 sequenceDiagram
     participant API as Plan.InsertE
     participant G as graph.Graph
     participant X as executor.Execute
-    participant DB as Blueprint.Insert
+    participant DB as Blueprint.Insert / InsertBatch
 
     API->>G: Clone()
     API->>X: Execute(ctx, db, cloned graph)
-    X->>G: TopoSort()
+    X->>G: Waves()
     X->>X: preflight blueprints, node types, and FK bindings
-    loop for each node
+    loop for each wave, for each run of one blueprint
         X->>X: assign referenced parent fields to child FKs
-        alt provided node
-            X->>X: skip insert
-        else generated node
-            X->>DB: Insert(ctx, db, value)
+        alt blueprint has InsertBatch
+            X->>DB: InsertBatch(ctx, db, values of the run)
+            DB-->>X: inserted values with PKs, in order
+        else
+            X->>DB: Insert(ctx, db, value), once per node
             DB-->>X: inserted value with PKs
         end
     end

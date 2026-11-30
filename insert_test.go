@@ -2984,20 +2984,22 @@ func TestInsertManyE_InsertFailureKeepsRootIndices(t *testing.T) {
 	if !errors.Is(err, insertErr) {
 		t.Fatalf("got %v, want wrapped %v", err, insertErr)
 	}
-	if got, want := result.Len(), 1; got != want {
+	// Roots 0 and 2 have no parent and are inserted in the first wave; root 1
+	// waits for its company, whose insert fails.
+	if got, want := result.Len(), 2; got != want {
 		t.Fatalf("got %d completed roots, want %d", got, want)
 	}
-	if roots := result.Roots(); len(roots) != 1 || roots[0].Name != "root-0" {
-		t.Fatalf("got completed roots %v, want only root-0", roots)
+	if roots := result.Roots(); len(roots) != 2 || roots[0].Name != "root-0" || roots[1].Name != "root-2" {
+		t.Fatalf("got completed roots %v, want root-0 and root-2", roots)
 	}
-	root, ok := result.RootAt(0)
-	if !ok || root.Name != "root-0" {
-		t.Fatalf("got root at original index 0 (%v, %t), want root-0", root, ok)
-	}
-	for _, i := range []int{1, 2} {
-		if _, ok := result.RootAt(i); ok {
-			t.Fatalf("did not expect a root at original index %d after the failure", i)
+	for _, i := range []int{0, 2} {
+		root, ok := result.RootAt(i)
+		if want := fmt.Sprintf("root-%d", i); !ok || root.Name != want {
+			t.Fatalf("got root at original index %d (%v, %t), want %s", i, root, ok, want)
 		}
+	}
+	if _, ok := result.RootAt(1); ok {
+		t.Fatal("did not expect a root at original index 1 after the failure")
 	}
 	if _, ok := result.NodeAt(1, "user"); ok {
 		t.Fatal("did not expect nodes scoped to failed root index 1")
@@ -3006,18 +3008,18 @@ func TestInsertManyE_InsertFailureKeepsRootIndices(t *testing.T) {
 	if !ok || rootNode.Value().(User).Name != "root-0" {
 		t.Fatal("expected user node scoped to successful root index 0")
 	}
-	if got, want := len(result.All()), 1; got != want {
+	if got, want := len(result.All()), 2; got != want {
 		t.Fatalf("got %d completed nodes, want %d", got, want)
 	}
-	if userInsertCalls != 1 || companyInsertCalls != 1 {
-		t.Fatalf("got user/company Insert calls %d/%d, want 1/1", userInsertCalls, companyInsertCalls)
+	if userInsertCalls != 2 || companyInsertCalls != 1 {
+		t.Fatalf("got user/company Insert calls %d/%d, want 2/1", userInsertCalls, companyInsertCalls)
 	}
 
 	if err := result.CleanupE(t.Context(), nil); err != nil {
 		t.Fatalf("cleanup partial batch result: %v", err)
 	}
-	if !reflect.DeepEqual(deletedUsers, []string{"root-0"}) {
-		t.Fatalf("got deleted users %v, want [root-0]", deletedUsers)
+	if !reflect.DeepEqual(deletedUsers, []string{"root-2", "root-0"}) {
+		t.Fatalf("got deleted users %v, want [root-2 root-0]", deletedUsers)
 	}
 	if companyDeleteCalls != 0 {
 		t.Fatalf("got %d company deletes, want 0", companyDeleteCalls)

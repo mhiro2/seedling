@@ -3,6 +3,7 @@ package errx
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -40,12 +41,35 @@ func TestTypeMismatch(t *testing.T) {
 	}
 }
 
+func TestInsertFailed_BatchReportsEveryPath(t *testing.T) {
+	// Arrange
+	cause := fmt.Errorf("duplicate key")
+
+	// Act
+	err := InsertFailed("company", []string{"user.company", "project.company"}, cause)
+
+	// Assert
+	var ife *InsertFailedError
+	if !errors.As(err, &ife) {
+		t.Fatal("errors.As should match *InsertFailedError")
+	}
+	if got, want := ife.Path(), "user.company"; got != want {
+		t.Fatalf("got Path %q, want %q", got, want)
+	}
+	if got, want := ife.Paths(), []string{"user.company", "project.company"}; !slices.Equal(got, want) {
+		t.Fatalf("got Paths %v, want %v", got, want)
+	}
+	if got, want := err.Error(), `seedling: insert failed: blueprint "company" batch of 2 at user.company, project.company: duplicate key`; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestInsertFailed(t *testing.T) {
 	// Arrange
 	cause := fmt.Errorf("connection refused")
 
 	// Act
-	err := InsertFailed("users", "", cause)
+	err := InsertFailed("users", nil, cause)
 
 	// Assert
 	if !errors.Is(err, ErrInsertFailed) {
@@ -343,7 +367,7 @@ func TestSentinelsAreDistinguishable(t *testing.T) {
 		},
 		{
 			name:     "InsertFailed",
-			err:      InsertFailed("x", "", fmt.Errorf("cause")),
+			err:      InsertFailed("x", nil, fmt.Errorf("cause")),
 			sentinel: ErrInsertFailed,
 			others:   []error{ErrBlueprintNotFound, ErrRelationNotFound, ErrFieldNotFound, ErrTypeMismatch, ErrDuplicateBlueprint, ErrCycleDetected, ErrInvalidOption},
 		},

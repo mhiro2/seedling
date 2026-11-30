@@ -3,7 +3,8 @@ package seedling
 // InsertLog holds information about a single insert operation performed by
 // the executor. Use [WithInsertLog] to receive these entries during execution.
 type InsertLog struct {
-	// Step is the 1-based position in the topological execution order.
+	// Step is the 1-based position in the execution order: wave by wave, the
+	// records of one blueprint in a wave together.
 	Step int
 
 	// Blueprint is the blueprint name of the inserted record.

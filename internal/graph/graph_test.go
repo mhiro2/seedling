@@ -83,6 +83,48 @@ func TestTopoSort_OrdersAcyclicGraphs(t *testing.T) {
 	}
 }
 
+func TestWaves_GroupsIndependentNodesByBlueprint(t *testing.T) {
+	// Arrange
+	g := graph.New()
+	task := &graph.Node{ID: "task", BlueprintName: "task"}
+	projectCompany := &graph.Node{ID: "project-company", BlueprintName: "company"}
+	project := &graph.Node{ID: "project", BlueprintName: "project"}
+	user := &graph.Node{ID: "user", BlueprintName: "user"}
+	tag := &graph.Node{ID: "tag", BlueprintName: "tag"}
+	userCompany := &graph.Node{ID: "user-company", BlueprintName: "company"}
+	for _, n := range []*graph.Node{task, projectCompany, project, user, tag, userCompany} {
+		g.AddNode(n)
+	}
+	g.AddEdge(project, task, "ProjectID")
+	g.AddEdge(user, task, "AssigneeUserID")
+	g.AddEdge(projectCompany, project, "CompanyID")
+	g.AddEdge(userCompany, user, "CompanyID")
+
+	// Act
+	waves, err := g.Waves()
+	if err != nil {
+		t.Fatalf("Waves: %v", err)
+	}
+
+	// Assert
+	got := make([][]string, 0, len(waves))
+	for _, wave := range waves {
+		ids := make([]string, 0, len(wave))
+		for _, n := range wave {
+			ids = append(ids, n.ID)
+		}
+		got = append(got, ids)
+	}
+	want := [][]string{
+		{"project-company", "user-company", "tag"},
+		{"project", "user"},
+		{"task"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got waves %v, want %v", got, want)
+	}
+}
+
 func TestTopoSort_DetectsCycles(t *testing.T) {
 	// Arrange
 	g := graph.New()

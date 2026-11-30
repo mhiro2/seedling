@@ -30,6 +30,8 @@ batch.MustRootAt(0)    // User at index 0
 
 `InsertMany` returns `BatchResult[T]`, like `InsertManyE`. Use `BuildMany` to plan a batch without inserting it.
 
+For large batches, give the blueprint an `InsertBatch func(ctx, db, []T) ([]T, error)` callback (alongside or instead of `Insert`). seedling inserts wave by wave and passes every record of the blueprint in a wave to one call, so `InsertMany` costs one round trip per blueprint and dependency level. Return the records in input order with their keys set.
+
 ### Guard fixture size
 
 ```go

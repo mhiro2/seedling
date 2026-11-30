@@ -376,10 +376,31 @@ Each case is a subtest named `blueprint/default`, `blueprint/trait`, or `bluepri
 
 Because the check goes through the hand-written `Insert` and `Delete` callbacks and the real schema, it catches what neither the generator nor `Plan.Validate` can see: new `NOT NULL` or `CHECK` constraints, a `UNIQUE` column whose defaults repeat (with `CheckRepeat`), and callbacks that no longer match their tables. Cases are planned in the subtest's `TestScope`; when the code cannot use a transaction, call `seedling.AutoCleanup(t, db)` in the function and return `db`. Options that name an unknown blueprint or trait fail the check, so a typo never drops a case silently.
 
+## Fast Test Suites
+
+Inserting a fixture costs almost nothing in seedling itself; the time goes to database round trips, one per record by default. The options below cut those round trips.
+
+### Batch inserts
+
+seedling inserts a plan wave by wave: the first wave holds the records with no parents, and each later wave the records whose parents earlier waves inserted. Give a blueprint an `InsertBatch` callback and it receives every record of that blueprint in a wave in one call, so it can write them with one multi-row `INSERT` or one pipelined round trip:
+
+```go
+blueprints.User.InsertBatch = func(ctx context.Context, db seedling.DBTX, vs []User) ([]User, error) {
+    return insertUsers(ctx, db.(*sql.Tx), vs) // one statement for every record
+}
+```
+
+`InsertMany[Task](t, db, 1000)` then costs one call per blueprint and wave — companies, then users and projects, then tasks — instead of more than a thousand round trips.
+
+- Return the records in the order given, each with its primary key populated as `Insert` would; a result of another length fails the insert. SQL does not promise that the rows of a multi-row `INSERT ... RETURNING` come back in input order, so match them to the input by a unique column, or pipeline one single-row statement per record
+- A blueprint may define `Insert`, `InsertBatch`, or both. With both, a wave holding a single record of the blueprint uses `Insert`
+- A failed call completes none of its records: the partial result and `AutoCleanup` keep only the records of earlier calls, so make the call atomic, for example by running the test in a transaction. `InsertFailedError.Paths` lists every record of the failed call
+- Within a wave, records of one blueprint are inserted together in the order they were planned — the roots of an `InsertMany` in index order — and blueprints follow the order their first record was planned. `Plan.DryRunString` and `WithInsertLog` show this order
+
 ## Debugging And Cleanup
 
 - `Plan.DebugString`: inspect the dependency tree before inserts
-- `Plan.DryRunString`: inspect insert order and FK assignments without executing inserts
+- `Plan.DryRunString`: inspect insert order (wave by wave, see [Batch inserts](#batch-inserts)) and FK assignments without executing inserts
 - `Result.DebugString`: inspect inserted nodes with primary-key values
 - `Result.Node(name)`: returns the lexicographically smallest matching node ID when multiple nodes share the same blueprint name
 - `Result.Nodes(name)`: returns all matching nodes in node ID order
@@ -520,7 +541,7 @@ func NewRegistry() *seedling.Registry {
 }
 ```
 
-Wrapping the generated `Defaults` instead of replacing it keeps defaults for columns added later. Because customizations address fields by name, adding a column or relation and regenerating does not break the hand-written file. A new table appears as a new `Blueprints` field and is registered automatically; if its adapter cannot derive `Insert`, `Register` fails with `blueprint "<name>" must have an Insert function` until the hand-written file sets one. No adapter emits an `Insert` that silently succeeds without writing a row.
+Wrapping the generated `Defaults` instead of replacing it keeps defaults for columns added later. Because customizations address fields by name, adding a column or relation and regenerating does not break the hand-written file. A new table appears as a new `Blueprints` field and is registered automatically; if its adapter cannot derive `Insert`, `Register` fails with `blueprint "<name>" must have an Insert or InsertBatch function` until the hand-written file sets one. No adapter emits an `Insert` that silently succeeds without writing a row.
 
 Add `--check` to the generation command in CI to detect a schema change whose output was not regenerated:
 

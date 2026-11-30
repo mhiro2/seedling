@@ -67,7 +67,27 @@ type Blueprint[T any] struct {
 	//	Insert: func(ctx context.Context, db seedling.DBTX, v User) (User, error) {
 	//	    return queries.InsertUser(ctx, db.(*sql.DB), v)
 	//	}
+	//
+	// A blueprint needs Insert, InsertBatch, or both.
 	Insert func(ctx context.Context, db DBTX, v T) (T, error)
+
+	// InsertBatch inserts several records in one call, such as one multi-row
+	// INSERT or one pipelined round trip, and returns them in the order given,
+	// each with its primary key populated as Insert would. seedling inserts a
+	// plan wave by wave, each wave holding the records whose parents earlier
+	// waves inserted, and hands InsertBatch every record of the blueprint in a
+	// wave, so an InsertMany of n records costs one call per blueprint and
+	// dependency level instead of n round trips.
+	//
+	//	InsertBatch: func(ctx context.Context, db seedling.DBTX, vs []User) ([]User, error) {
+	//	    return queries.InsertUsers(ctx, db.(*sql.DB), vs)
+	//	}
+	//
+	// When a wave holds a single record and Insert is also set, Insert is used.
+	// A failed call completes none of its records, so make the call atomic,
+	// for example by running the test in a transaction; rows a failed call did
+	// write are not cleaned up.
+	InsertBatch func(ctx context.Context, db DBTX, vs []T) ([]T, error)
 
 	// Delete performs the actual database deletion for a previously inserted record.
 	// This is optional and only required when using [Result.Cleanup] or [Result.CleanupE].
