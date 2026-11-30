@@ -232,6 +232,10 @@ seedling.InsertOne[User](t, tx, seedling.Use("company", company))
 
 Tests must not modify shared rows, and rows linked to them must be rolled back before `Close`.
 
+## Parallel tests
+
+DB-bound suites speed up most from `t.Parallel()` with one transaction per test (`seedling.WithTx(t, pool)` / `seedlingpgx.WithTx(t, pool)`). Registries, testing APIs, `AutoCleanup`, and `Shared` are concurrency-safe, and each test's `TestScope` namespaces `Unique` values. Size the pool for `go test -parallel`, use UUIDs (not `Scope.Seq`) for preset keys, and create one `seedlingpgx.Pipeline` per test.
+
 ## Accessing related records from results
 
 ```go

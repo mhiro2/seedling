@@ -378,7 +378,12 @@ Because the check goes through the hand-written `Insert` and `Delete` callbacks 
 
 ## Fast Test Suites
 
-Inserting a fixture costs almost nothing in seedling itself; the time goes to database round trips, one per record by default. The options below cut those round trips.
+Inserting a fixture costs almost nothing in seedling itself; the time goes to database round trips, one per record by default. The options below cut those round trips, or overlap them:
+
+- Large batches: [`InsertBatch`](#batch-inserts) / [`DeleteBatch`](#batch-deletes), with [pgx pipelines](#pipelined-batches-with-pgx) — one call per blueprint and dependency level instead of one per record
+- Small fixtures: [preset keys and a deferring handle](#one-round-trip-with-deferred-statements) — a whole plan in one round trip
+- Reference data: [`Shared`](#shared-read-only-fixtures) — inserted once per package instead of once per test
+- Many tests: [run them in parallel](#parallel-tests), each in its own transaction
 
 ### Batch inserts
 
@@ -509,6 +514,25 @@ func TestInvite(t *testing.T) {
 - The fixture is planned in the session's scope or an `InScope` option, otherwise in the process-wide scope, so its unique values never collide with a test's own `TestScope`
 - Each `Get` returns a copy, so a test that changes the value, even through a pointer blueprint, affects no other test. Concurrent first calls insert once; a failed insert is not retried, and `Close` still deletes what it wrote
 - `NewShared[T](db, opts...)` does the same with the package default registry. To share a fixture's parent, pass the parent's `GetE` value through `Use` when creating the child fixture
+
+### Parallel tests
+
+A suite that spends its time waiting on the database finishes sooner when tests wait at the same time. Mark tests `t.Parallel()` and give each its own transaction from a connection pool:
+
+```go
+func TestInvite(t *testing.T) {
+    t.Parallel()
+    tx := seedling.WithTx(t, db) // db is a *sql.DB pool; seedlingpgx.WithTx for a pgxpool.Pool
+    user := seedling.InsertOne[User](t, tx).Root()
+    _ = user
+}
+```
+
+- Registries, the testing APIs, `AutoCleanup`, and `Shared` are safe for concurrent use. Each test plans in its own `TestScope`, so `Unique` values carry the test's namespace and do not collide across tests running at once
+- Each running test holds one connection for its transaction, so allow at least as many open connections as `go test -parallel` (default `GOMAXPROCS`) runs tests at once, and keep the database's `max_connections` above that across packages, which `go test ./...` also runs in parallel (`-p`)
+- `Scope.Seq` restarts at 1 in every test, so it cannot provide primary keys that tests running at once write to the same table. Preset keys for parallel tests should be UUIDs (`Scope.UUID`) or come from the database
+- A `seedlingpgx.Pipeline` is not safe for concurrent use; create one per test from the test's transaction
+- With `AutoCleanup`, committed rows of parallel tests are visible to each other until the tests end; prefer transactions, and keep assertions such as row counts scoped to the test's own records
 
 ## Debugging And Cleanup
 
