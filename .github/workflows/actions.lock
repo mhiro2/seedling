@@ -6,7 +6,7 @@ workflows:
     '.github/workflows/ci.yaml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
-        - 'jdx/mise-action@v5.3.0'
+        - 'jdx/mise-action@v5.4.0'
         - 'k1low/octocov-action@v1.5.2'
         - 'reviewdog/action-golangci-lint@v2.10.2'
     '.github/workflows/fuzz.yaml':
@@ -15,9 +15,9 @@ workflows:
     '.github/workflows/release.yaml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
-        - 'anchore/sbom-action@v0.24.3'
+        - 'anchore/sbom-action@v0.24.4'
         - 'goreleaser/goreleaser-action@v7.3.0'
-        - 'jdx/mise-action@v5.3.0'
+        - 'jdx/mise-action@v5.4.0'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'
@@ -34,9 +34,9 @@ dependencies:
         commit: 'sha1-d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
         owner_id: 44036562
         repo_id: 192624594
-    'anchore/sbom-action@v0.24.3':
-        ref: 'v0.24.3'
-        commit: 'sha1-66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c'
+    'anchore/sbom-action@v0.24.4':
+        ref: 'v0.24.4'
+        commit: 'sha1-dfcb83b97731532d72be422cbc51ee64adb6fd56'
         owner_id: 16208487
         repo_id: 399925381
     'goreleaser/goreleaser-action@v7.3.0':
@@ -44,9 +44,9 @@ dependencies:
         commit: 'sha1-a4f02ab5355a589de60d917a659ce617ed19b3de'
         owner_id: 24697112
         repo_id: 209873006
-    'jdx/mise-action@v5.3.0':
-        ref: 'v5.3.0'
-        commit: 'sha1-924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+    'jdx/mise-action@v5.4.0':
+        ref: 'v5.4.0'
+        commit: 'sha1-3277a0f272901982804abc53abd93520db809be4'
         owner_id: 216188
         repo_id: 738284564
     'k1low/gh-setup@5fb38d34ea857e5a942b6fe10f1723e55055f6c0':
