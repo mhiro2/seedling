@@ -215,7 +215,7 @@ func TestUser(t *testing.T) {
 }
 ```
 
-`seedlingpgx.InsertBatch(query, args, scan)` and `seedlingpgx.DeleteBatch(query, args)` turn the single-row SQL of `Insert` / `Delete` into `InsertBatch` / `DeleteBatch` callbacks that pipeline one statement per record in a single round trip.
+`seedlingpgx.InsertBatch(query, args, scan)` and `seedlingpgx.DeleteBatch(query, args)` turn the single-row SQL of `Insert` / `Delete` into `InsertBatch` / `DeleteBatch` callbacks that pipeline one statement per record in a single round trip. For sqlc with `sql_package: pgx/v5`, generate them with `seedling-gen sqlc --pgx-batch` instead of writing them.
 
 When records carry preset keys (e.g. `ID: s.UUID()` in `Defaults`), build `InsertBatch` with a nil scan and insert through `seedlingpgx.NewPipeline(tx)`: callbacks only queue statements, and seedling flushes once, so a whole `InsertOne` / `InsertMany` is one round trip. One `Pipeline` per test; it is not safe for concurrent use.
 

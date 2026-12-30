@@ -280,6 +280,7 @@ func runSQLCCmd(args []string, stdout, stderr io.Writer) int {
 	configPath := fs.String("config", "", "path to sqlc config file (auto-resolves schema, output, and import path)")
 	sqlcDir := fs.String("dir", "", "path to sqlc-generated Go files directory")
 	importPath := fs.String("import-path", "", "Go import path for sqlc package")
+	pgxBatch := fs.Bool("pgx-batch", false, "also generate InsertBatch and DeleteBatch callbacks that pipeline the sqlc queries through seedlingpgx (sql_package: pgx/v5 only)")
 	explain := fs.Bool("explain", false, "print parsed tables and inferred blueprints instead of generated code")
 	jsonOutput := fs.Bool("json", false, "print diagnostic output as JSON instead of generated code")
 	check := fs.Bool("check", false, checkFlagUsage)
@@ -322,7 +323,7 @@ Flags:
 		}
 
 		return writeOutput(stdout, stderr, *out, *check, func(w io.Writer) error {
-			return runSqlcConfig(w, *pkg, *dialect, *configPath)
+			return runSqlcConfig(w, *pkg, *dialect, *configPath, *pgxBatch)
 		})
 	}
 
@@ -351,7 +352,7 @@ Flags:
 	}
 
 	return writeOutput(stdout, stderr, *out, *check, func(w io.Writer) error {
-		return runSQLCManual(w, *pkg, *dialect, schemaPaths, *sqlcDir, *importPath)
+		return runSQLCManual(w, *pkg, *dialect, schemaPaths, *sqlcDir, *importPath, *pgxBatch)
 	})
 }
 
@@ -486,13 +487,13 @@ func runAtlasCmd(args []string, stdout, stderr io.Writer) int {
 	})
 }
 
-func runSqlcConfig(w io.Writer, pkg, dialect, configPath string) error {
+func runSqlcConfig(w io.Writer, pkg, dialect, configPath string, pgxBatch bool) error {
 	cfg, tables, sqlcInfo, err := loadSQLCConfigInputs(dialect, configPath)
 	if err != nil {
 		return err
 	}
 
-	return GenerateSqlc(w, pkg, cfg.SqlcImportPath, tables, sqlcInfo)
+	return GenerateSqlc(w, pkg, cfg.SqlcImportPath, tables, sqlcInfo, pgxBatch)
 }
 
 func runGorm(w io.Writer, pkg, dir, importPath string) error {
@@ -529,13 +530,13 @@ func runSQL(w io.Writer, pkg, dialect string, schemaPaths []string) error {
 	return Generate(w, pkg, tables)
 }
 
-func runSQLCManual(w io.Writer, pkg, dialect string, schemaPaths []string, sqlcDir, importPath string) error {
+func runSQLCManual(w io.Writer, pkg, dialect string, schemaPaths []string, sqlcDir, importPath string, pgxBatch bool) error {
 	tables, sqlcInfo, err := loadSQLCManualInputs(dialect, schemaPaths, sqlcDir)
 	if err != nil {
 		return err
 	}
 
-	return GenerateSqlc(w, pkg, importPath, tables, sqlcInfo)
+	return GenerateSqlc(w, pkg, importPath, tables, sqlcInfo, pgxBatch)
 }
 
 func buildSQLReportFromPath(dialect string, schemaPaths []string) (diagnosticReport, error) {

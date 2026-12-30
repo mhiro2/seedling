@@ -16,11 +16,22 @@ func Generate(w io.Writer, pkg string, tables []Table) error {
 	return generateNormalizedCode(w, "sql", pkg, imports, models, true)
 }
 
-// GenerateSqlc generates blueprint code that imports and uses sqlc-generated types.
-func GenerateSqlc(w io.Writer, pkg, sqlcImportPath string, tables []Table, sqlcInfo *SqlcInfo) error {
+// GenerateSqlc generates blueprint code that imports and uses sqlc-generated
+// types. With pgxBatch, the blueprints also get InsertBatch and DeleteBatch
+// callbacks that pipeline the sqlc statements through seedlingpgx.
+func GenerateSqlc(w io.Writer, pkg, sqlcImportPath string, tables []Table, sqlcInfo *SqlcInfo, pgxBatch bool) error {
 	models, err := normalizeSqlcModels(tables, sqlcInfo)
 	if err != nil {
 		return fmt.Errorf("normalize sqlc models: %w", err)
+	}
+	if pgxBatch {
+		if err := requireBatchHooks(models, sqlcInfo); err != nil {
+			return err
+		}
+	} else {
+		for i := range models {
+			models[i].InsertBatch, models[i].DeleteBatch = nil, nil
+		}
 	}
 	spec, err := importSpec(sqlcInfo.Package, sqlcImportPath)
 	if err != nil {

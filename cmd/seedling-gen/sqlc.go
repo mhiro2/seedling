@@ -39,6 +39,7 @@ type SqlcQuery struct {
 	ParamFields   []SqlcField // fields of the params struct
 	ArgName       string      // scalar argument name (e.g., "name")
 	ArgType       string      // scalar argument type (e.g., "string")
+	Statement     *sqlcStatement
 }
 
 // SqlcDeleteQuery represents a delete query function from sqlc-generated code.
@@ -50,6 +51,7 @@ type SqlcDeleteQuery struct {
 	ParamFields  []SqlcField // fields of the params struct
 	ArgName      string      // scalar argument name (e.g., "id")
 	ArgType      string      // scalar argument type (e.g., "int64")
+	Statement    *sqlcStatement
 }
 
 // SqlcInfo holds information extracted from sqlc-generated Go files.
@@ -58,6 +60,7 @@ type SqlcInfo struct {
 	Models        []SqlcModel
 	Queries       []SqlcQuery
 	DeleteQueries []SqlcDeleteQuery
+	Pgx           bool // whether the queries run on pgx v5
 }
 
 // ParseSqlcDir parses sqlc-generated Go files in the given directory.
@@ -95,7 +98,9 @@ func ParseSqlcDir(dir string) (*SqlcInfo, error) {
 
 	info := &SqlcInfo{
 		Package: pkgName,
+		Pgx:     usesPgx(files),
 	}
+	constants := stringConstants(files)
 
 	structTypes := make(map[string]*ast.StructType)
 	structImports := make(map[string]map[string]string)
@@ -160,11 +165,13 @@ func ParseSqlcDir(dir string) (*SqlcInfo, error) {
 			case strings.HasPrefix(lowerName, "insert") || strings.HasPrefix(lowerName, "create"):
 				q := parseInsertQuery(funcDecl, structTypes)
 				if q != nil {
+					q.Statement = parseSqlcStatement(funcDecl, "QueryRow", constants)
 					info.Queries = append(info.Queries, *q)
 				}
 			case strings.HasPrefix(lowerName, "delete"):
 				dq := parseDeleteQuery(funcDecl, structTypes)
 				if dq != nil {
+					dq.Statement = parseSqlcStatement(funcDecl, "Exec", constants)
 					info.DeleteQueries = append(info.DeleteQueries, *dq)
 				}
 			}

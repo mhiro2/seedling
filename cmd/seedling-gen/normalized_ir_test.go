@@ -265,7 +265,7 @@ func TestGenerateSqlc_RejectsPackageNamedLikeStandardImport(t *testing.T) {
 
 	// Act
 	var buf bytes.Buffer
-	err := GenerateSqlc(&buf, "testutil", "example.com/app/errors", tables, sqlcInfo)
+	err := GenerateSqlc(&buf, "testutil", "example.com/app/errors", tables, sqlcInfo, false)
 
 	// Assert
 	if err == nil || !strings.Contains(err.Error(), `both import as "errors"`) {

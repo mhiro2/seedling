@@ -73,6 +73,10 @@ type normalizedModel struct {
 	Relations     []normalizedRelation
 	InsertHook    *normalizedMutationHook
 	DeleteHook    *normalizedMutationHook
+	// InsertBatch and DeleteBatch pipeline the statements of InsertHook and
+	// DeleteHook through seedlingpgx; nil when they are not generated.
+	InsertBatch *normalizedBatchHook
+	DeleteBatch *normalizedBatchHook
 	// Imports lists the import specs the model's generated code needs
 	// beyond the model package, such as for FK converter types.
 	Imports []string
@@ -137,10 +141,31 @@ func NewBlueprints() Blueprints {
 {{- else}}
 			// Insert is not generated: set it in hand-written code before Register.
 {{- end}}
+{{- with $model.InsertBatch}}
+			InsertBatch: seedlingpgx.InsertBatch(
+				{{sqlLiteral .SQL}},
+				func(v {{$model.TypeExpr}}) []any { return []any{ {{- range $i, $field := .Args}}{{if $i}}, {{end}}v.{{$field}}{{end}} } },
+				func(row pgx.Row, _ {{$model.TypeExpr}}) ({{$model.TypeExpr}}, error) {
+					var inserted {{$model.TypeExpr}}
+					err := row.Scan(
+{{- range .Scan}}
+						&inserted.{{.}},
+{{- end}}
+					)
+					return inserted, err
+				},
+			),
+{{- end}}
 {{- if $model.DeleteHook}}
 			Delete: func(ctx context.Context, dbtx seedling.DBTX, v {{$model.TypeExpr}}) error {
 {{ indent 4 $model.DeleteHook.Body }}
 			},
+{{- end}}
+{{- with $model.DeleteBatch}}
+			DeleteBatch: seedlingpgx.DeleteBatch(
+				{{sqlLiteral .SQL}},
+				func(v {{$model.TypeExpr}}) []any { return []any{ {{- range $i, $field := .Args}}{{if $i}}, {{end}}v.{{$field}}{{end}} } },
+			),
 {{- end}}
 		},
 {{- end}}
@@ -189,6 +214,7 @@ func generateNormalizedCode(w io.Writer, kind, pkg string, imports []string, mod
 	for _, model := range models {
 		imports = append(imports, model.Imports...)
 	}
+	imports = append(imports, batchImports(models)...)
 	if len(builders) > 0 {
 		imports = append(imports, `"testing"`)
 	}
@@ -227,9 +253,10 @@ func generateNormalizedCode(w io.Writer, kind, pkg string, imports []string, mod
 		"defaultLiteral": func(model normalizedModel) string {
 			return buildDefaultLiteral(model, scopeVar)
 		},
-		"scopeVar": func() string { return scopeVar },
-		"indent":   indentBlock,
-		"quote":    strconv.Quote,
+		"scopeVar":   func() string { return scopeVar },
+		"indent":     indentBlock,
+		"quote":      strconv.Quote,
+		"sqlLiteral": sqlLiteral,
 	})
 	if err != nil {
 		return fmt.Errorf("render %s blueprints: %w", kind, err)
@@ -457,7 +484,7 @@ func validateImportNames(imports []string) error {
 }
 
 // importName returns the name an import spec binds: its alias, or otherwise
-// the last element of its path.
+// the last element of its path, skipping a major version suffix.
 func importName(spec string) string {
 	if alias, _, ok := strings.Cut(spec, " "); ok {
 		return alias
@@ -466,7 +493,7 @@ func importName(spec string) string {
 	if err != nil {
 		return spec
 	}
-	return path[strings.LastIndexByte(path, '/')+1:]
+	return importPathPackageName(path)
 }
 
 // renderImports groups standard library imports ahead of the rest, as
@@ -793,6 +820,7 @@ func normalizeSqlcModels(tables []Table, sqlcInfo *SqlcInfo) ([]normalizedModel,
 			model.InsertHook = &normalizedMutationHook{
 				Body: buildSqlcInsertHook(sqlcInfo.Package, *query, paramFields, scalarField),
 			}
+			model.InsertBatch = buildSqlcBatchHook(query.Statement, paramFields, scalarField)
 		}
 
 		if deleteQuery := binding.delete; deleteQuery != nil {
@@ -813,6 +841,7 @@ func normalizeSqlcModels(tables []Table, sqlcInfo *SqlcInfo) ([]normalizedModel,
 			model.DeleteHook = &normalizedMutationHook{
 				Body: buildSqlcDeleteHook(sqlcInfo.Package, *deleteQuery, paramFields, scalarField),
 			}
+			model.DeleteBatch = buildSqlcBatchHook(deleteQuery.Statement, paramFields, scalarField)
 		}
 
 		models = append(models, model)

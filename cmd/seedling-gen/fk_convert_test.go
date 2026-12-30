@@ -179,7 +179,7 @@ CREATE TABLE managers (
 
 	// Act
 	var buf strings.Builder
-	if err := GenerateSqlc(&buf, "compile", "github.com/mhiro2/seedling/cmd/seedling-gen/testsqlcnull", tables, info); err != nil {
+	if err := GenerateSqlc(&buf, "compile", "github.com/mhiro2/seedling/cmd/seedling-gen/testsqlcnull", tables, info, false); err != nil {
 		t.Fatalf("GenerateSqlc: %v", err)
 	}
 
