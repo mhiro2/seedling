@@ -596,7 +596,8 @@ func deleteGraph(ctx context.Context, g *graph.Graph, deleteFns map[string]delet
 
 // deleteRun deletes a run of nodes of one blueprint, none of which depends on
 // another: in one DeleteBatch call when the blueprint has it, unless the run
-// holds a single node and the blueprint also has Delete. It returns how many
+// holds a single node, the blueprint also has Delete, and db is not a
+// [Flusher], on which only DeleteBatch can queue its statement. It returns how many
 // leading nodes of the run were deleted: none for a failed DeleteBatch call,
 // those before the failing one for Delete.
 func deleteRun(ctx context.Context, run []*graph.Node, deleteFns map[string]deleteFn, values map[string]any, db DBTX) (int, error) {
@@ -611,7 +612,7 @@ func deleteRun(ctx context.Context, run []*graph.Node, deleteFns map[string]dele
 		vs[i] = value
 	}
 
-	if df.batch != nil && (len(run) > 1 || df.fn == nil) {
+	if df.batch != nil && (len(run) > 1 || df.fn == nil || executor.Defers(db)) {
 		if err := df.batch(ctx, db, vs); err != nil {
 			return 0, fmt.Errorf("cleanup blueprint %q: %w", name, errx.DeleteFailed(name, err))
 		}

@@ -113,6 +113,12 @@ type Flusher interface {
 	Flush(ctx context.Context) error
 }
 
+// Defers reports whether db is a Flusher.
+func Defers(db any) bool {
+	_, ok := db.(Flusher)
+	return ok
+}
+
 // Flush sends the statements deferred on db when db is a Flusher.
 func Flush(ctx context.Context, db any) error {
 	f, ok := db.(Flusher)
@@ -164,7 +170,9 @@ func blueprintRuns(wave []*graph.Node) iter.Seq[[]*graph.Node] {
 
 // insertRun inserts a run of nodes of one blueprint, none of which depends on
 // another. A blueprint with InsertBatch receives every node to insert in one
-// call, unless it is a single node and the blueprint also has Insert.
+// call, unless it is a single node, the blueprint also has Insert, and db does
+// not defer statements: on a [Flusher] only InsertBatch can queue its
+// statement, while Insert would send what is queued to read its row.
 func (x *execution) insertRun(ctx context.Context, run []*graph.Node) error {
 	bp := x.blueprints[run[0].ID]
 	inserts := 0
@@ -173,7 +181,7 @@ func (x *execution) insertRun(ctx context.Context, run []*graph.Node) error {
 			inserts++
 		}
 	}
-	batch := bp.InsertBatch != nil && (inserts > 1 || bp.Insert == nil)
+	batch := bp.InsertBatch != nil && (inserts > 1 || bp.Insert == nil || Defers(x.db))
 
 	pending := make([]*graph.Node, 0, inserts)
 	for _, node := range run {

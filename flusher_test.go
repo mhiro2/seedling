@@ -253,3 +253,37 @@ func TestFlusher_TrackerKeepsOnlyTheFailedInsertWhenTheFlushSucceeds(t *testing.
 		t.Fatalf("sent %v, want %v with nothing deleted twice", db.sent, want)
 	}
 }
+
+func TestFlusher_UsesBatchCallbacksForSingleRecords(t *testing.T) {
+	// Arrange: only the batch callbacks can defer their statements.
+	reg := seedling.NewRegistry()
+	seedling.MustRegisterTo(reg, seedling.Blueprint[seedlingtest.Company]{
+		Name: "company", Table: "companies", PKField: "ID",
+		Insert: func(_ context.Context, _ seedling.DBTX, v seedlingtest.Company) (seedlingtest.Company, error) {
+			t.Error("Insert called on a deferring handle")
+			return v, nil
+		},
+		InsertBatch: func(_ context.Context, db seedling.DBTX, vs []seedlingtest.Company) ([]seedlingtest.Company, error) {
+			db.(*deferringDB).queue("insert company")
+			return vs, nil
+		},
+		Delete: func(context.Context, seedling.DBTX, seedlingtest.Company) error {
+			t.Error("Delete called on a deferring handle")
+			return nil
+		},
+		DeleteBatch: func(_ context.Context, db seedling.DBTX, _ []seedlingtest.Company) error {
+			db.(*deferringDB).queue("delete company")
+			return nil
+		},
+	})
+	db := &deferringDB{}
+
+	// Act
+	result := seedling.NewSession[seedlingtest.Company](reg).InsertOne(t, db)
+	result.Cleanup(t, db)
+
+	// Assert
+	if want := []string{"insert company", "delete company"}; !slices.Equal(db.sent, want) {
+		t.Fatalf("got sent statements %v, want %v", db.sent, want)
+	}
+}

@@ -119,7 +119,7 @@ After preflight, the executor walks the waves. Each wave is split into runs of a
 1. Read referenced values from dependency parents, all of which earlier waves inserted.
 2. Assign those values into the child FK fields.
 3. Skip insert when the node is provided via `Use(...)`.
-4. Otherwise insert it: a blueprint with `InsertBatch` receives every node of the run to insert in one `InsertBatch(ctx, db, values)` call (unless the run inserts a single node and the blueprint also has `Insert`); any other blueprint gets one `Insert(ctx, db, value)` call per node.
+4. Otherwise insert it: a blueprint with `InsertBatch` receives every node of the run to insert in one `InsertBatch(ctx, db, values)` call (unless the run inserts a single node, the blueprint also has `Insert`, and the handle is not a `Flusher`); any other blueprint gets one `Insert(ctx, db, value)` call per node.
 5. Store the inserted value back on the node and in the result map, and keep a copy for cleanup so later inserts cannot change which row `Delete` receives.
 
 Batching by wave is what turns an `InsertMany` of n records from n round trips into one call per blueprint and dependency level. An `InsertBatch` result must have one value per input, in input order, each passing the same nil and type checks as an `Insert` result; a failed call completes none of its nodes, and its `InsertFailedError` carries the relation path of every node it was given.

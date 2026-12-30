@@ -398,7 +398,7 @@ blueprints.User.InsertBatch = func(ctx context.Context, db seedling.DBTX, vs []U
 `InsertMany[Task](t, db, 1000)` then costs one call per blueprint and wave — companies, then users and projects, then tasks — instead of more than a thousand round trips.
 
 - Return the records in the order given, each with its primary key populated as `Insert` would; a result of another length fails the insert. SQL does not promise that the rows of a multi-row `INSERT ... RETURNING` come back in input order, so match them to the input by a unique column, or pipeline one single-row statement per record
-- A blueprint may define `Insert`, `InsertBatch`, or both. With both, a wave holding a single record of the blueprint uses `Insert`
+- A blueprint may define `Insert`, `InsertBatch`, or both. With both, a wave holding a single record of the blueprint uses `Insert`, except on a [deferring handle](#one-round-trip-with-deferred-statements), where only `InsertBatch` can queue its statement
 - A failed call completes none of its records: the partial result and `AutoCleanup` keep only the records of earlier calls, so make the call atomic, for example by running the test in a transaction. `InsertFailedError.Paths` lists every record of the failed call
 - Within a wave, records of one blueprint are inserted together in the order they were planned — the roots of an `InsertMany` in index order — and blueprints follow the order their first record was planned. `Plan.DryRunString` and `WithInsertLog` show this order
 
@@ -438,7 +438,7 @@ blueprints.User.DeleteBatch = func(ctx context.Context, db seedling.DBTX, vs []U
 }
 ```
 
-- Cleanup accepts `Delete`, `DeleteBatch`, or both on every blueprint it deletes; with both, a wave holding a single record of the blueprint uses `Delete`
+- Cleanup accepts `Delete`, `DeleteBatch`, or both on every blueprint it deletes; with both, a wave holding a single record of the blueprint uses `Delete`, except on a deferring handle
 - A failed call counts none of its records as deleted, so a later `CleanupTracker.CleanupE` retries the whole call
 
 Committed rows plus cleanup still cost more than a rolled-back transaction: prefer [`WithTx`](#transaction-auto-rollback) whenever the code under test can share the test's connection.

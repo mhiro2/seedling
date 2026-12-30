@@ -83,7 +83,8 @@ type Blueprint[T any] struct {
 	//	    return queries.InsertUsers(ctx, db.(*sql.DB), vs)
 	//	}
 	//
-	// When a wave holds a single record and Insert is also set, Insert is used.
+	// When a wave holds a single record and Insert is also set, Insert is used,
+	// except on a [Flusher], where only InsertBatch can defer its statement.
 	// A failed call completes none of its records, so make the call atomic,
 	// for example by running the test in a transaction; rows a failed call did
 	// write are not cleaned up.
@@ -112,7 +113,7 @@ type Blueprint[T any] struct {
 	//	}
 	//
 	// When a wave holds a single record and Delete is also set, Delete is
-	// used. A failed call counts none of its records as deleted, so a later
+	// used, except on a [Flusher]. A failed call counts none of its records as deleted, so a later
 	// cleanup retries all of them.
 	DeleteBatch func(ctx context.Context, db DBTX, vs []T) error
 }
