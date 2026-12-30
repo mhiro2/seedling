@@ -66,8 +66,8 @@ type DBTX any
 // its key. Run inserts on a deferring handle inside a transaction so a failure
 // leaves nothing behind. A failed Flush fails a cleanup with
 // [ErrDeleteFailed]; cleanup flushes once per result, and a [CleanupTracker]
-// once per recorded insert, and a failed cleanup flush counts none of the
-// deletes it carried as done, so a later [CleanupTracker.CleanupE] retries
+// once for all its recorded inserts, and a failed cleanup flush counts none of
+// the deletes it carried as done, so a later [CleanupTracker.CleanupE] retries
 // them.
 type Flusher interface {
 	Flush(ctx context.Context) error

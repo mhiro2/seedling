@@ -177,3 +177,79 @@ func TestFlusher_CleanupFlushesOnceAndRetriesAfterFailedFlush(t *testing.T) {
 		t.Fatalf("got %d records left, want 0", tracker.Len())
 	}
 }
+
+func TestFlusher_TrackerFlushesOnceForEveryInsert(t *testing.T) {
+	// Arrange
+	reg := registerDeferred(t)
+	db := &deferringDB{}
+	tracker := seedling.AutoCleanup(t, db)
+	sess := seedling.NewSession[seedlingtest.User](reg)
+	for range 3 {
+		sess.InsertOne(t, db)
+	}
+	db.sent, db.flushes = nil, 0
+	db.flushErr = errors.New("connection reset")
+
+	// Act
+	firstErr := tracker.CleanupE(t.Context())
+	left := tracker.Len()
+	db.flushErr = nil
+	secondErr := tracker.CleanupE(t.Context())
+
+	// Assert
+	if !errors.Is(firstErr, seedling.ErrDeleteFailed) || secondErr != nil {
+		t.Fatalf("got errors %v and %v, want ErrDeleteFailed and then success", firstErr, secondErr)
+	}
+	if left != 6 {
+		t.Fatalf("got %d records left after the failed flush, want all 6", left)
+	}
+	want := slices.Repeat([]string{"delete user", "delete company"}, 3)
+	if db.flushes != 2 || !slices.Equal(db.sent, want) {
+		t.Fatalf("got %d flushes sending %v, want one per cleanup sending %v", db.flushes, db.sent, want)
+	}
+	if tracker.Len() != 0 {
+		t.Fatalf("got %d records left, want 0", tracker.Len())
+	}
+}
+
+func TestFlusher_TrackerKeepsOnlyTheFailedInsertWhenTheFlushSucceeds(t *testing.T) {
+	// Arrange
+	reg := registerDeferred(t)
+	deleteErr := errors.New("locked")
+	failing := true
+	seedling.MustRegisterTo(reg, seedling.Blueprint[seedlingtest.Project]{
+		Name: "project", Table: "projects", PKField: "ID",
+		Insert: func(_ context.Context, _ seedling.DBTX, v seedlingtest.Project) (seedlingtest.Project, error) {
+			return v, nil
+		},
+		Delete: func(_ context.Context, db seedling.DBTX, _ seedlingtest.Project) error {
+			if failing {
+				return deleteErr
+			}
+			db.(*deferringDB).queue("delete project")
+			return nil
+		},
+	})
+	db := &deferringDB{}
+	tracker := seedling.AutoCleanup(t, db)
+	seedling.NewSession[seedlingtest.User](reg).InsertOne(t, db)
+	seedling.NewSession[seedlingtest.Project](reg).InsertOne(t, db)
+	db.sent, db.flushes = nil, 0
+
+	// Act
+	err := tracker.CleanupE(t.Context())
+	left := tracker.Len()
+	failing = false
+	retryErr := tracker.CleanupE(t.Context())
+
+	// Assert
+	if !errors.Is(err, deleteErr) || retryErr != nil {
+		t.Fatalf("got errors %v and %v, want the delete error and then success", err, retryErr)
+	}
+	if left != 1 {
+		t.Fatalf("got %d records left, want only the project", left)
+	}
+	if want := []string{"delete user", "delete company", "delete project"}; !slices.Equal(db.sent, want) {
+		t.Fatalf("sent %v, want %v with nothing deleted twice", db.sent, want)
+	}
+}

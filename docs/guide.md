@@ -480,6 +480,7 @@ func TestTask(t *testing.T) {
 A queued statement that fails while being sent early fails that call and is reported again by the next `Flush`, so seedling keeps no record of an insert whose statements were not written. A `Pipeline` is not safe for concurrent use; create one per test.
 
 - Statements are queued in insert order — parents before children, children before parents for cleanup — so foreign keys hold when the database runs them in order
+- `AutoCleanup` and `CleanupTracker.CleanupE` flush once for all recorded inserts, so the deletes a test queues share one round trip however often it inserted
 - `Flush` also runs after a failed callback, so statements queued by earlier callbacks are not left for an unrelated later flush
 - A failed `Flush` fails the insert with `ErrInsertFailed` and keeps none of its records, because seedling cannot tell which statements were written and a record whose insert failed may carry the key of a row that already existed. Insert through a deferring handle inside a transaction, so a failure leaves nothing behind
 - A handle that sends queued statements early, ahead of a statement a callback runs directly, must report a failure of that send from its next `Flush`

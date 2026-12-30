@@ -155,6 +155,9 @@ func (c *CleanupTracker) Len() int {
 // attempted, and every error is returned joined. The records of an insert
 // that could not be deleted stay recorded, and a later CleanupE resumes with
 // them without deleting the others again.
+//
+// A [Flusher] is flushed once, after the deletes of every insert, so they can
+// share one round trip. When that flush fails, every record stays recorded.
 func (c *CleanupTracker) CleanupE(ctx context.Context) error {
 	// Take the filled entries; an unfilled one belongs to an insert still
 	// running, or to one that inserted nothing, and stays.
@@ -172,10 +175,26 @@ func (c *CleanupTracker) CleanupE(ctx context.Context) error {
 
 	var errs []error
 	var failed []*cleanupEntry
+	done := make(map[*cleanupEntry][]*graph.Node, len(pending))
 	for _, entry := range slices.Backward(pending) {
-		if err := cleanupResultGraph(ctx, entry.graph, entry.deleteFns, entry.values, entry.deleted, c.db); err != nil {
+		nodes, err := deleteGraph(ctx, entry.graph, entry.deleteFns, entry.values, entry.deleted, c.db)
+		done[entry] = nodes
+		if err != nil {
 			errs = append(errs, err)
 			failed = append(failed, entry)
+		}
+	}
+	// Mark the deleted nodes only once the flush succeeded: a failed flush
+	// means deferred deletes never ran, so a later retry needs them all.
+	if err := c.flush(ctx, pending); err != nil {
+		errs = append(errs, err)
+		failed = slices.Clone(pending)
+		slices.Reverse(failed)
+	} else {
+		for entry, nodes := range done {
+			for _, node := range nodes {
+				entry.deleted[node.ID] = true
+			}
 		}
 	}
 	if len(failed) > 0 {
@@ -185,6 +204,14 @@ func (c *CleanupTracker) CleanupE(ctx context.Context) error {
 		c.mu.Unlock()
 	}
 	return errors.Join(errs...)
+}
+
+// flush sends the deletes deferred for entries, if there are any.
+func (c *CleanupTracker) flush(ctx context.Context, entries []*cleanupEntry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	return flushDeletes(ctx, c.db)
 }
 
 // begin reports a blueprint the plan inserts that has no Delete callback,

@@ -399,5 +399,5 @@ func (r ScenarioResult) Cleanup(tb testing.TB, db DBTX, opts ...CleanupOption) {
 // CleanupE deletes all records that were inserted in reverse dependency order.
 // CleanupE is fail-fast: it stops at the first delete error and returns it.
 func (r ScenarioResult) CleanupE(ctx context.Context, db DBTX) error {
-	return cleanupResultGraph(ctx, r.graph, r.deleteFns, r.cleanupValues, nil, db)
+	return cleanupResultGraph(ctx, r.graph, r.deleteFns, r.cleanupValues, db)
 }

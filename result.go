@@ -179,7 +179,7 @@ func remainingDeadline(tb testing.TB) time.Duration {
 // inserts, and mutations to Root() or a NodeAs result of a pointer blueprint,
 // do not change which rows cleanup removes.
 func (r Result[T]) CleanupE(ctx context.Context, db DBTX) error {
-	return cleanupResultGraph(ctx, r.graph, r.deleteFns, r.cleanupValues, nil, db)
+	return cleanupResultGraph(ctx, r.graph, r.deleteFns, r.cleanupValues, db)
 }
 
 // snapshotDeleteFns captures the delete functions from the registry for all
@@ -328,7 +328,7 @@ func (r BatchResult[T]) Cleanup(tb testing.TB, db DBTX, opts ...CleanupOption) {
 // CleanupE deletes all records that were inserted by seedling in reverse dependency order.
 // CleanupE is fail-fast: it stops at the first delete error and returns it.
 func (r BatchResult[T]) CleanupE(ctx context.Context, db DBTX) error {
-	return cleanupResultGraph(ctx, r.graph, r.deleteFns, r.cleanupValues, nil, db)
+	return cleanupResultGraph(ctx, r.graph, r.deleteFns, r.cleanupValues, db)
 }
 
 // Name returns the blueprint name of this node.
@@ -531,19 +531,33 @@ func (r BatchResult[T]) rootNodeID(rootIndex int) (string, bool) {
 	return r.rootIDs[rootIndex], true
 }
 
-// cleanupResultGraph deletes the inserted nodes of g, children first: wave
-// by wave in reverse, the nodes of one blueprint in a wave together through
-// DeleteBatch when the blueprint has it. With a non-nil deleted set, nodes in
-// it are skipped and each node deleted is added, so a cleanup that stops at an
-// error can be resumed without deleting a record twice.
-func cleanupResultGraph(ctx context.Context, g *graph.Graph, deleteFns map[string]deleteFn, values map[string]any, deleted map[string]bool, db DBTX) error {
+// cleanupResultGraph deletes the inserted nodes of g and flushes db.
+func cleanupResultGraph(ctx context.Context, g *graph.Graph, deleteFns map[string]deleteFn, values map[string]any, db DBTX) error {
 	if g == nil {
 		return nil
 	}
+	_, err := deleteGraph(ctx, g, deleteFns, values, nil, db)
+	return errors.Join(err, flushDeletes(ctx, db))
+}
 
+// flushDeletes sends the deletes deferred on db. A failure means that none of
+// them ran.
+func flushDeletes(ctx context.Context, db DBTX) error {
+	if err := executor.Flush(ctx, db); err != nil {
+		return fmt.Errorf("cleanup: %w: %w", errx.ErrDeleteFailed, err)
+	}
+	return nil
+}
+
+// deleteGraph deletes the inserted nodes of g, children first: wave by wave in
+// reverse, the nodes of one blueprint in a wave together through DeleteBatch
+// when the blueprint has it. Nodes in deleted are skipped. It returns the
+// nodes it deleted, also when it stops at an error; on a [Flusher] their
+// deletes count only once a flush succeeded.
+func deleteGraph(ctx context.Context, g *graph.Graph, deleteFns map[string]deleteFn, values map[string]any, deleted map[string]bool, db DBTX) ([]*graph.Node, error) {
 	waves, err := g.Waves()
 	if err != nil {
-		return fmt.Errorf("sort cleanup graph: %w", err)
+		return nil, fmt.Errorf("sort cleanup graph: %w", err)
 	}
 
 	// Check every blueprint in the graph for a Delete callback before touching
@@ -559,7 +573,7 @@ func cleanupResultGraph(ctx context.Context, g *graph.Graph, deleteFns map[strin
 				continue
 			}
 			if df, ok := deleteFns[node.BlueprintName]; !ok || (df.fn == nil && df.batch == nil) {
-				return fmt.Errorf("cleanup blueprint %q: %w", node.BlueprintName, errx.DeleteNotDefined(node.BlueprintName))
+				return nil, fmt.Errorf("cleanup blueprint %q: %w", node.BlueprintName, errx.DeleteNotDefined(node.BlueprintName))
 			}
 			if last := len(runs) - 1; last >= runsBefore && runs[last][0].BlueprintName == node.BlueprintName {
 				runs[last] = append(runs[last], node)
@@ -569,27 +583,15 @@ func cleanupResultGraph(ctx context.Context, g *graph.Graph, deleteFns map[strin
 		}
 	}
 
-	// Mark the deleted nodes only once the flush succeeded: a failed flush
-	// means deferred deletes never ran, so a later retry needs them all.
-	var marked []*graph.Node
+	var done []*graph.Node
 	for _, run := range runs {
-		var done int
-		done, err = deleteRun(ctx, run, deleteFns, values, db)
-		marked = append(marked, run[:done]...)
+		n, err := deleteRun(ctx, run, deleteFns, values, db)
+		done = append(done, run[:n]...)
 		if err != nil {
-			break
+			return done, err
 		}
 	}
-	if flushErr := executor.Flush(ctx, db); flushErr != nil {
-		marked = nil
-		err = errors.Join(err, fmt.Errorf("cleanup: %w: %w", errx.ErrDeleteFailed, flushErr))
-	}
-	if deleted != nil {
-		for _, node := range marked {
-			deleted[node.ID] = true
-		}
-	}
-	return err
+	return done, nil
 }
 
 // deleteRun deletes a run of nodes of one blueprint, none of which depends on
