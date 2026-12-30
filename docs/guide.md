@@ -381,9 +381,11 @@ Because the check goes through the hand-written `Insert` and `Delete` callbacks 
 Inserting a fixture costs almost nothing in seedling itself; the time goes to database round trips, one per record by default. The options below cut those round trips, or overlap them:
 
 - Large batches: [`InsertBatch`](#batch-inserts) / [`DeleteBatch`](#batch-deletes), with [pgx pipelines](#pipelined-batches-with-pgx) — one call per blueprint and dependency level instead of one per record
-- Small fixtures: [preset keys and a deferring handle](#one-round-trip-with-deferred-statements) — a whole plan in one round trip
+- Small fixtures: [preset keys and a deferring handle](#one-round-trip-with-deferred-statements) — a whole plan in one round trip; with sqlc and pgx, [generated](#batch-callbacks-from-sqlc-and-pgx) by `seedling-gen sqlc --pgx-batch --preset-uuid-keys`
 - Reference data: [`Shared`](#shared-read-only-fixtures) — inserted once per package instead of once per test
 - Many tests: [run them in parallel](#parallel-tests), each in its own transaction
+
+Start with parallel tests: with small fixtures they gain the most and need no change to blueprints.
 
 ### Batch inserts
 

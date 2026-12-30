@@ -208,19 +208,31 @@ user := result.Root()
 _ = user
 ```
 
-### Auto-rollback per test
+### Auto-rollback per test, in parallel
 
-Wrap the test in a transaction that rolls back automatically on cleanup. No manual deletion, no leaking state across tests.
+Wrap each test in a transaction that rolls back automatically on cleanup: no manual deletion, and no state leaking across tests, so they can run at the same time. A suite spends most of its time waiting for the database, which makes `t.Parallel()` the largest speedup for tests with small fixtures.
 
 ```go
 func TestUser(t *testing.T) {
+    t.Parallel()
     tx := seedling.WithTx(t, db) // rollback runs at t.Cleanup
     user := seedling.NewSession[testutil.User](reg).InsertOne(t, tx).Root()
     _ = user
 }
 ```
 
-For a runnable example, see [examples/with-tx](./examples/with-tx). For pgx-based projects, [`seedlingpgx.WithTx`](https://pkg.go.dev/github.com/mhiro2/seedling/seedlingpgx#WithTx) provides the same workflow.
+For a runnable example, see [examples/with-tx](./examples/with-tx). For pgx-based projects, [`seedlingpgx.WithTx`](https://pkg.go.dev/github.com/mhiro2/seedling/seedlingpgx#WithTx) provides the same workflow, and with sqlc and UUID keys, blueprints generated with `seedling-gen sqlc --pgx-batch --preset-uuid-keys` insert a whole graph in one round trip once pgx has prepared the statements:
+
+```go
+func TestUser(t *testing.T) {
+    t.Parallel()
+    db := seedlingpgx.WithPipeline(t, pool) // BEGIN travels with the first insert
+    user := seedling.NewSession[testutil.User](reg).InsertOne(t, db).Root()
+    _ = user
+}
+```
+
+See [Fast Test Suites](./docs/guide.md#fast-test-suites) for choosing among these options.
 
 ## 🩺 Diagnostics
 
