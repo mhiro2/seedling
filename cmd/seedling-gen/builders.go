@@ -336,20 +336,20 @@ func (b {{$b.Builder}}) AfterInsert(fn func({{$b.TypeExpr}}, seedling.DBTX) erro
 }
 
 // Insert inserts the record with its dependencies. Fails the test on error.
-func (b {{$b.Builder}}) Insert(tb testing.TB, db seedling.DBTX) seedling.Result[{{$b.TypeExpr}}] {
+func (b {{$b.Builder}}) Insert(tb testing.TB, dbtx seedling.DBTX) seedling.Result[{{$b.TypeExpr}}] {
 	tb.Helper()
-	return seedling.NewSession[{{$b.TypeExpr}}](b.reg).InsertOne(tb, db, b.opts...)
+	return seedling.NewSession[{{$b.TypeExpr}}](b.reg).InsertOne(tb, dbtx, b.opts...)
 }
 
 // InsertE inserts the record with its dependencies, returning an error on failure.
-func (b {{$b.Builder}}) InsertE(ctx context.Context, db seedling.DBTX) (seedling.Result[{{$b.TypeExpr}}], error) {
-	return seedling.NewSession[{{$b.TypeExpr}}](b.reg).InsertOneE(ctx, db, b.opts...)
+func (b {{$b.Builder}}) InsertE(ctx context.Context, dbtx seedling.DBTX) (seedling.Result[{{$b.TypeExpr}}], error) {
+	return seedling.NewSession[{{$b.TypeExpr}}](b.reg).InsertOneE(ctx, dbtx, b.opts...)
 }
 
 // InsertMany inserts n records configured alike. Fails the test on error.
-func (b {{$b.Builder}}) InsertMany(tb testing.TB, db seedling.DBTX, n int) seedling.BatchResult[{{$b.TypeExpr}}] {
+func (b {{$b.Builder}}) InsertMany(tb testing.TB, dbtx seedling.DBTX, n int) seedling.BatchResult[{{$b.TypeExpr}}] {
 	tb.Helper()
-	return seedling.NewSession[{{$b.TypeExpr}}](b.reg).InsertMany(tb, db, n, b.opts...)
+	return seedling.NewSession[{{$b.TypeExpr}}](b.reg).InsertMany(tb, dbtx, n, b.opts...)
 }
 
 // Build plans the record without inserting it. Fails the test on error.

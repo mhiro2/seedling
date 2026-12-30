@@ -159,20 +159,20 @@ func (b CompanyBuilder) AfterInsert(fn func(Company, seedling.DBTX) error) Compa
 }
 
 // Insert inserts the record with its dependencies. Fails the test on error.
-func (b CompanyBuilder) Insert(tb testing.TB, db seedling.DBTX) seedling.Result[Company] {
+func (b CompanyBuilder) Insert(tb testing.TB, dbtx seedling.DBTX) seedling.Result[Company] {
 	tb.Helper()
-	return seedling.NewSession[Company](b.reg).InsertOne(tb, db, b.opts...)
+	return seedling.NewSession[Company](b.reg).InsertOne(tb, dbtx, b.opts...)
 }
 
 // InsertE inserts the record with its dependencies, returning an error on failure.
-func (b CompanyBuilder) InsertE(ctx context.Context, db seedling.DBTX) (seedling.Result[Company], error) {
-	return seedling.NewSession[Company](b.reg).InsertOneE(ctx, db, b.opts...)
+func (b CompanyBuilder) InsertE(ctx context.Context, dbtx seedling.DBTX) (seedling.Result[Company], error) {
+	return seedling.NewSession[Company](b.reg).InsertOneE(ctx, dbtx, b.opts...)
 }
 
 // InsertMany inserts n records configured alike. Fails the test on error.
-func (b CompanyBuilder) InsertMany(tb testing.TB, db seedling.DBTX, n int) seedling.BatchResult[Company] {
+func (b CompanyBuilder) InsertMany(tb testing.TB, dbtx seedling.DBTX, n int) seedling.BatchResult[Company] {
 	tb.Helper()
-	return seedling.NewSession[Company](b.reg).InsertMany(tb, db, n, b.opts...)
+	return seedling.NewSession[Company](b.reg).InsertMany(tb, dbtx, n, b.opts...)
 }
 
 // Build plans the record without inserting it. Fails the test on error.
@@ -271,20 +271,20 @@ func (b UserBuilder) AfterInsert(fn func(User, seedling.DBTX) error) UserBuilder
 }
 
 // Insert inserts the record with its dependencies. Fails the test on error.
-func (b UserBuilder) Insert(tb testing.TB, db seedling.DBTX) seedling.Result[User] {
+func (b UserBuilder) Insert(tb testing.TB, dbtx seedling.DBTX) seedling.Result[User] {
 	tb.Helper()
-	return seedling.NewSession[User](b.reg).InsertOne(tb, db, b.opts...)
+	return seedling.NewSession[User](b.reg).InsertOne(tb, dbtx, b.opts...)
 }
 
 // InsertE inserts the record with its dependencies, returning an error on failure.
-func (b UserBuilder) InsertE(ctx context.Context, db seedling.DBTX) (seedling.Result[User], error) {
-	return seedling.NewSession[User](b.reg).InsertOneE(ctx, db, b.opts...)
+func (b UserBuilder) InsertE(ctx context.Context, dbtx seedling.DBTX) (seedling.Result[User], error) {
+	return seedling.NewSession[User](b.reg).InsertOneE(ctx, dbtx, b.opts...)
 }
 
 // InsertMany inserts n records configured alike. Fails the test on error.
-func (b UserBuilder) InsertMany(tb testing.TB, db seedling.DBTX, n int) seedling.BatchResult[User] {
+func (b UserBuilder) InsertMany(tb testing.TB, dbtx seedling.DBTX, n int) seedling.BatchResult[User] {
 	tb.Helper()
-	return seedling.NewSession[User](b.reg).InsertMany(tb, db, n, b.opts...)
+	return seedling.NewSession[User](b.reg).InsertMany(tb, dbtx, n, b.opts...)
 }
 
 // Build plans the record without inserting it. Fails the test on error.
