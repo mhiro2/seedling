@@ -243,7 +243,7 @@ func TestRun_CheckPgxBatchBlueprintsAreUpToDate(t *testing.T) {
 	// Arrange
 	dir := filepath.Join("..", "..", "integration", "postgres", "sqlcpgx")
 	args := []string{
-		"sqlc", "-pgx-batch", "-pkg", "blueprints",
+		"sqlc", "-pgx-batch", "-preset-uuid-keys", "-pkg", "blueprints",
 		"-config", filepath.Join(dir, "sqlc.yaml"),
 		"-out", filepath.Join(dir, "blueprints", "blueprints.gen.go"),
 		"-check",

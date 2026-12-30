@@ -78,3 +78,17 @@ func TestFKConverters_ConvertParentKeysIntoPgtypeFields(t *testing.T) {
 		t.Fatalf("child = %+v, want %+v", got, want)
 	}
 }
+
+func TestUUID_MatchesTheScopeUUID(t *testing.T) {
+	// Arrange
+	config := seedling.ScopeConfig{Seed: 7}
+	want := seedling.NewScope(config).UUID()
+
+	// Act
+	got := seedlingpgx.UUID(seedling.NewScope(config))
+
+	// Assert
+	if !got.Valid || got.String() != want {
+		t.Fatalf("got %+v, want valid %s", got, want)
+	}
+}

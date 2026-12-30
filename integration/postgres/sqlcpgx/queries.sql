@@ -85,3 +85,27 @@ RETURNING *;
 
 -- name: DeleteArticleTag :exec
 DELETE FROM article_tags WHERE article_id = $1 AND tag_id = $2;
+
+-- name: InsertTeam :one
+INSERT INTO teams (id, name)
+VALUES ($1, $2)
+RETURNING *;
+
+-- name: DeleteTeam :exec
+DELETE FROM teams WHERE id = $1;
+
+-- name: InsertMember :one
+INSERT INTO members (id, team_id, name)
+VALUES ($1, $2, $3)
+RETURNING *;
+
+-- name: DeleteMember :exec
+DELETE FROM members WHERE id = $1;
+
+-- name: InsertBadge :one
+INSERT INTO badges (id, member_id, label)
+VALUES ($1, $2, $3)
+RETURNING *;
+
+-- name: DeleteBadge :exec
+DELETE FROM badges WHERE id = $1;
