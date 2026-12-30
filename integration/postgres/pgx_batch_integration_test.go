@@ -4,9 +4,11 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/mhiro2/seedling"
@@ -274,5 +276,74 @@ func TestPostgresPipeline_CleansUpCommittedBatchInOneRoundTrip(t *testing.T) {
 		if n != 0 {
 			t.Fatalf("got %d rows left in %s, want 0", n, table)
 		}
+	}
+}
+
+// countingPool counts the batches sent through a pool rather than through a
+// transaction it began.
+type countingPool struct {
+	*pgxpool.Pool
+	batches int
+}
+
+func (c *countingPool) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	c.batches++
+	return c.Pool.SendBatch(ctx, b)
+}
+
+func TestPostgresWithPipeline_BeginsInsertsAndRollsBack(t *testing.T) {
+	// Arrange
+	h := testutil.NewHarness(t)
+	pgxPool, err := pgxpool.New(t.Context(), pgxConn(t, h).Config().ConnString())
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	t.Cleanup(pgxPool.Close)
+	pool := &countingPool{Pool: pgxPool}
+	reg := pgxPresetRegistry()
+	countTasks := func(t *testing.T, db interface {
+		QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	},
+	) int {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(t.Context(), `SELECT count(*) FROM tasks`).Scan(&n); err != nil {
+			t.Fatalf("count tasks: %v", err)
+		}
+		return n
+	}
+
+	t.Run("insert", func(t *testing.T) {
+		// Act
+		db := seedlingpgx.WithPipeline(t, pool)
+		seedling.NewSession[seedlingtest.Task](reg).InsertOne(t, db)
+
+		// Assert
+		if pool.batches != 1 {
+			t.Fatalf("got %d batches, want one that begins and inserts", pool.batches)
+		}
+		tx, err := db.Tx(t.Context())
+		if err != nil {
+			t.Fatalf("Tx: %v", err)
+		}
+		if inTx, outside := countTasks(t, tx), countTasks(t, pgxPool); inTx != 1 || outside != 0 {
+			t.Fatalf("got %d tasks in the transaction and %d outside, want 1 and 0", inTx, outside)
+		}
+	})
+
+	t.Run("failed insert", func(t *testing.T) {
+		db := seedlingpgx.WithPipeline(t, pool)
+		_, err := seedling.NewSession[seedlingtest.Task](reg).InsertOneE(t.Context(), db,
+			seedling.Use("project", seedlingtest.Project{ID: 987654}))
+		if !errors.Is(err, seedling.ErrInsertFailed) {
+			t.Fatalf("got %v, want ErrInsertFailed for the missing project", err)
+		}
+	})
+
+	if got := countTasks(t, pgxPool); got != 0 {
+		t.Fatalf("got %d tasks after the tests, want 0", got)
+	}
+	if acquired := pgxPool.Stat().AcquiredConns(); acquired != 0 {
+		t.Fatalf("got %d connections still acquired, want 0", acquired)
 	}
 }
