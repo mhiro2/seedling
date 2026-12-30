@@ -6,7 +6,7 @@ toolchain go1.26.10
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/mhiro2/seedling v0.6.0
+	github.com/mhiro2/seedling v0.6.1
 )
 
 require (
