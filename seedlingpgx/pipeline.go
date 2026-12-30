@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -45,7 +46,8 @@ type Handle interface {
 //
 // A Pipeline is not safe for concurrent use.
 type Pipeline struct {
-	db      Handle
+	db      Handle      // nil while begin is set
+	begin   BatchSender // starts the transaction with the first round trip, then nil
 	pending []queuedStatement
 	sendErr error // failure of an early send, reported by the next Flush
 }
@@ -58,6 +60,45 @@ type queuedStatement struct {
 // NewPipeline returns a Pipeline that sends its statements through db.
 func NewPipeline(db Handle) *Pipeline {
 	return &Pipeline{db: db}
+}
+
+// WithPipeline returns a Pipeline on a transaction of its own, which it rolls
+// back during test cleanup. The transaction begins as part of the first round
+// trip instead of costing one, so an insert whose records carry preset keys
+// takes a single round trip including BEGIN, once pgx has prepared its
+// statements on the connection. db is a *pgxpool.Pool or
+// *pgx.Conn; for a transaction that is already open, use [NewPipeline].
+//
+//	db := seedlingpgx.WithPipeline(t, pool)
+//	task := seedling.InsertOne[Task](t, db).Root()
+//	// run the code under test on db, or on the pgx.Tx db.Tx returns
+func WithPipeline(tb testing.TB, db BatchSender) *Pipeline {
+	tb.Helper()
+
+	if _, ok := db.(pgx.Tx); ok {
+		tb.Fatal("seedlingpgx: WithPipeline begins its own transaction; use NewPipeline for an open pgx.Tx")
+	}
+	p := &Pipeline{begin: db}
+	tb.Cleanup(func() {
+		if tx, ok := p.db.(pgx.Tx); ok {
+			rollback(tb, tx)
+		}
+	})
+	return p
+}
+
+// Tx sends the queued statements and returns the transaction the pipeline runs
+// on, beginning it if needed, for code that takes a pgx.Tx. It fails when the
+// pipeline was created with [NewPipeline] on a handle that is not a pgx.Tx.
+func (p *Pipeline) Tx(ctx context.Context) (pgx.Tx, error) {
+	if err := p.sendEarly(ctx); err != nil {
+		return nil, err
+	}
+	tx, ok := p.db.(pgx.Tx)
+	if !ok {
+		return nil, fmt.Errorf("seedlingpgx: pipeline runs on %T, not on a transaction", p.db)
+	}
+	return tx, nil
 }
 
 // Queue defers a statement until the next round trip.
@@ -77,21 +118,16 @@ func (p *Pipeline) Len() int {
 func (p *Pipeline) Flush(ctx context.Context) error {
 	earlier := p.sendErr
 	p.sendErr = nil
-	if err := p.send(ctx); err != nil {
-		return errors.Join(earlier, err)
-	}
-	if earlier != nil {
+	if len(p.pending) == 0 {
 		return earlier
 	}
-	return nil
+	return errors.Join(earlier, p.send(ctx))
 }
 
-// send sends the queued statements in one round trip.
+// send sends the queued statements in one round trip, which also begins a
+// transaction that has not started.
 func (p *Pipeline) send(ctx context.Context) error {
-	if len(p.pending) == 0 {
-		return nil
-	}
-	results := p.db.SendBatch(ctx, p.takePending())
+	results := p.sendBatch(ctx, p.takePending())
 	if err := results.Close(); err != nil {
 		return fmt.Errorf("seedlingpgx: flush pipeline: %w", err)
 	}
@@ -101,6 +137,9 @@ func (p *Pipeline) send(ctx context.Context) error {
 // sendEarly sends the queued statements ahead of a direct statement and
 // remembers a failure for the next Flush.
 func (p *Pipeline) sendEarly(ctx context.Context) error {
+	if len(p.pending) == 0 && p.begin == nil {
+		return nil
+	}
 	if err := p.send(ctx); err != nil {
 		p.sendErr = err
 		return err
@@ -111,17 +150,37 @@ func (p *Pipeline) sendEarly(ctx context.Context) error {
 // SendBatch sends the queued statements followed by b in one round trip. The
 // returned results cover b's statements only; reading the first of them
 // reports a queued statement that failed. A batch begun with
-// [pgx.Batch.BeginTx] must not be sent while statements are queued.
+// [pgx.Batch.BeginTx] must not be sent while statements are queued, nor
+// through a pipeline from [WithPipeline].
 func (p *Pipeline) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
-	if len(p.pending) == 0 {
+	if len(p.pending) == 0 && p.begin == nil {
 		return p.db.SendBatch(ctx, b)
 	}
-	deferred := len(p.pending)
+	queued := len(p.pending)
 	combined := p.takePending()
+	deferred := combined.Len()
 	for _, q := range b.QueuedQueries {
 		combined.Queue(q.SQL, q.Arguments...).Fn = q.Fn
 	}
-	return &pipelineResults{BatchResults: p.db.SendBatch(ctx, combined), pipeline: p, deferred: deferred}
+	return &pipelineResults{
+		BatchResults: p.sendBatch(ctx, combined),
+		pipeline:     p,
+		deferred:     deferred,
+		// Without queued statements there is nothing the next Flush could
+		// report as not written.
+		remembered: queued == 0,
+	}
+}
+
+// sendBatch sends a batch made by takePending, moving the pipeline onto the
+// transaction the batch begins.
+func (p *Pipeline) sendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	if p.begin == nil {
+		return p.db.SendBatch(ctx, b)
+	}
+	results := p.begin.SendBatch(ctx, b)
+	p.db, p.begin = results.Tx(), nil
+	return results
 }
 
 // Exec sends the queued statements, then executes sql.
@@ -168,9 +227,13 @@ func (p *Pipeline) CopyFrom(ctx context.Context, tableName pgx.Identifier, colum
 	return n, nil
 }
 
-// takePending moves the queued statements into a new batch.
+// takePending moves the queued statements into a new batch, behind the BEGIN of
+// a transaction that has not started.
 func (p *Pipeline) takePending() *pgx.Batch {
 	batch := &pgx.Batch{}
+	if p.begin != nil {
+		batch.BeginTx(pgx.TxOptions{})
+	}
 	for _, q := range p.pending {
 		batch.Queue(q.sql, q.args...)
 	}
@@ -188,9 +251,9 @@ func (p *Pipeline) takePending() *pgx.Batch {
 type pipelineResults struct {
 	pgx.BatchResults
 	pipeline   *Pipeline
-	deferred   int // queued statement results not read yet
+	deferred   int // results in front of the caller's batch not read yet
 	err        error
-	remembered bool // a failure of this batch was handed to the pipeline
+	remembered bool // no failure of this batch is left to hand to the pipeline
 }
 
 // remember records the batch's first failure for the pipeline's next Flush.

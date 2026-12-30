@@ -471,11 +471,13 @@ blueprints.User.InsertBatch = seedlingpgx.InsertBatch[User](
 )
 
 func TestTask(t *testing.T) {
-    tx := seedlingpgx.WithTx(t, pool)
-    task := seedling.InsertOne[Task](t, seedlingpgx.NewPipeline(tx)).Root() // one round trip
+    db := seedlingpgx.WithPipeline(t, pool)      // rolled back when the test ends
+    task := seedling.InsertOne[Task](t, db).Root() // one round trip, BEGIN included
     _ = task
 }
 ```
+
+`WithPipeline` begins its transaction as part of the first round trip instead of spending one on `BEGIN`. In its default mode pgx spends one more round trip to prepare statements a connection has not run before. Run the code under test on the pipeline itself, which has the `Exec` / `Query` / `QueryRow` / `SendBatch` methods sqlc's `DBTX` needs, or on the `pgx.Tx` its `Tx` method returns. `NewPipeline` wraps a transaction or connection you already have.
 
 A queued statement that fails while being sent early fails that call and is reported again by the next `Flush`, so seedling keeps no record of an insert whose statements were not written. A `Pipeline` is not safe for concurrent use; create one per test.
 
@@ -533,7 +535,7 @@ func TestInvite(t *testing.T) {
 - Registries, the testing APIs, `AutoCleanup`, and `Shared` are safe for concurrent use. Each test plans in its own `TestScope`, so `Unique` values carry the test's namespace and do not collide across tests running at once
 - Each running test holds one connection for its transaction, so allow at least as many open connections as `go test -parallel` (default `GOMAXPROCS`) runs tests at once, and keep the database's `max_connections` above that across packages, which `go test ./...` also runs in parallel (`-p`)
 - `Scope.Seq` restarts at 1 in every test, so it cannot provide primary keys that tests running at once write to the same table. Preset keys for parallel tests should be UUIDs (`Scope.UUID`) or come from the database
-- A `seedlingpgx.Pipeline` is not safe for concurrent use; create one per test from the test's transaction
+- A `seedlingpgx.Pipeline` is not safe for concurrent use; create one per test with `WithPipeline`
 - With `AutoCleanup`, committed rows of parallel tests are visible to each other until the tests end; prefer transactions, and keep assertions such as row counts scoped to the test's own records
 
 ## Debugging And Cleanup

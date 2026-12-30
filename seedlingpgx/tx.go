@@ -35,14 +35,7 @@ func NewTestSession[T any](tb testing.TB, reg *seedling.Registry, db TxBeginner,
 		tb.Fatal(err)
 	}
 
-	tb.Cleanup(func() {
-		ctx, cancel := rollbackContext(tb)
-		defer cancel()
-
-		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			tb.Errorf("seedlingpgx: rollback test transaction: %v", err)
-		}
-	})
+	tb.Cleanup(func() { rollback(tb, tx) })
 
 	return seedling.NewSession[T](reg).WithDB(tx)
 }
@@ -56,16 +49,21 @@ func WithTx(tb testing.TB, db Beginner) pgx.Tx {
 		tb.Fatal(err)
 	}
 
-	tb.Cleanup(func() {
-		ctx, cancel := rollbackContext(tb)
-		defer cancel()
-
-		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			tb.Errorf("seedlingpgx: rollback test transaction: %v", err)
-		}
-	})
+	tb.Cleanup(func() { rollback(tb, tx) })
 
 	return tx
+}
+
+// rollback ends a test's transaction unless the test already closed it.
+func rollback(tb testing.TB, tx pgx.Tx) {
+	tb.Helper()
+
+	ctx, cancel := rollbackContext(tb)
+	defer cancel()
+
+	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		tb.Errorf("seedlingpgx: rollback test transaction: %v", err)
+	}
 }
 
 // rollbackContext derives a context that stays active while test cleanup runs.
