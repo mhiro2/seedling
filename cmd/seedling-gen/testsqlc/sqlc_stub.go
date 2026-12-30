@@ -90,10 +90,11 @@ func (*Queries) DeleteCompany(_ context.Context, db DBTX, id int64) error {
 	return nil
 }
 
-func (*Queries) DeleteUser(_ context.Context, db DBTX, id int64) error {
+// DeleteUser returns the affected row count, as sqlc generates for :execrows.
+func (*Queries) DeleteUser(_ context.Context, db DBTX, id int64) (int64, error) {
 	recorder := db.(*Recorder)
 	recorder.DeletedUserIDs = append(recorder.DeletedUserIDs, id)
-	return nil
+	return 1, nil
 }
 
 func (*Queries) DeleteMembership(_ context.Context, db DBTX, arg *DeleteMembershipParams) error {
