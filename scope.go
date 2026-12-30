@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math/rand/v2"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"testing"
@@ -82,14 +83,34 @@ func NewScope(cfg ScopeConfig) *Scope {
 }
 
 // processScope serves the error-returning APIs when no scope is set.
-var processScope = NewScope(ScopeConfig{})
+var processScope = NewScope(ScopeConfig{Seed: scopeSeed(binaryPath(), "")})
+
+// binaryPath identifies the running program: for a test binary, the import
+// path of the package under test followed by ".test".
+var binaryPath = sync.OnceValue(func() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	return info.Path
+})
+
+// scopeSeed derives a seed from the running binary and a test name. go test
+// runs packages at the same time, often against one database, so tests of the
+// same name in two packages must not draw the same keys.
+func scopeSeed(binary, name string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(binary + "\x00" + name))
+	return h.Sum64()
+}
 
 var testScopes sync.Map // testing.TB → *Scope
 
 // TestScope returns the scope the testing APIs use for tb, creating it on first
 // use and discarding it when the test finishes. Its namespace and seed are
-// derived from tb.Name(), so a test that draws in the same order draws the same
-// values on every run, and two tests draw different unique values. Pass it with
+// derived from tb.Name() and the package under test, so a test that draws in
+// the same order draws the same values on every run, and two tests draw
+// different unique values, also when their packages run at once. Pass it with
 // [InScope] to make an error-returning API share the test's scope:
 //
 //	seedling.InsertOneE[User](ctx, db, seedling.InScope(seedling.TestScope(t)))
@@ -111,12 +132,10 @@ func TestScope(tb testing.TB) *Scope {
 	if cleaningUp {
 		name += "\x00cleanup"
 	}
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(name))
-	sum := h.Sum64()
+	seed := scopeSeed(binaryPath(), name)
 	scope, loaded := testScopes.LoadOrStore(tb, NewScope(ScopeConfig{
-		Namespace: strconv.FormatUint(sum%(36*36*36*36*36*36), 36),
-		Seed:      sum,
+		Namespace: strconv.FormatUint(seed%(36*36*36*36*36*36), 36),
+		Seed:      seed,
 	}))
 	if !loaded && !cleaningUp {
 		tb.Cleanup(func() { testScopes.Delete(tb) })
