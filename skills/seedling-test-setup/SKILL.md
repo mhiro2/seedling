@@ -209,6 +209,7 @@ func TestUser(t *testing.T) {
 import "github.com/mhiro2/seedling/seedlingpgx"
 
 func TestUser(t *testing.T) {
+    t.Parallel()
     tx := seedlingpgx.WithTx(t, pool) // auto-rollback via t.Cleanup
     result := seedling.InsertOne[User](t, tx)
     // ...
