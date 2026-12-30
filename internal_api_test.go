@@ -598,3 +598,25 @@ func TestPlan_DebugString_NilGraph(t *testing.T) {
 		t.Fatalf("DryRunString got %q, want %q", got, "(empty)")
 	}
 }
+
+func TestScopeSeed_TellsApartPackagesAndTests(t *testing.T) {
+	// Act
+	pkg := binaryPath()
+	seeds := map[uint64]string{}
+	for _, binary := range []string{pkg, "example.com/other.test"} {
+		for _, name := range []string{"TestCreate", "TestUpdate"} {
+			seeds[scopeSeed(binary, name)] = binary + " " + name
+		}
+	}
+
+	// Assert
+	if pkg != "github.com/mhiro2/seedling.test" {
+		t.Fatalf("binaryPath() = %q, want the package under test", pkg)
+	}
+	if len(seeds) != 4 {
+		t.Fatalf("got seeds for %v, want a different one for each package and test", seeds)
+	}
+	if got, want := TestScope(t).seed, scopeSeed(pkg, t.Name()); got != want {
+		t.Fatalf("TestScope seed = %d, want %d", got, want)
+	}
+}
