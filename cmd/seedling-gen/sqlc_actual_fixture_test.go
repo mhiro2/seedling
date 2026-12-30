@@ -29,6 +29,7 @@ func TestActualSQLCFixtureLifecycle(t *testing.T) {
 		"github.com/mhiro2/seedling/cmd/seedling-gen/testdata/sqlc_actual/generated",
 		tables,
 		info,
+		false,
 	); err != nil {
 		t.Fatalf("GenerateSqlc: %v", err)
 	}

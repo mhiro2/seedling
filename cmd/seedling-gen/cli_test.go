@@ -238,6 +238,27 @@ func TestRun_CheckQuickstartExampleIsUpToDate(t *testing.T) {
 	}
 }
 
+// The integration module compiles this output and runs it against PostgreSQL.
+func TestRun_CheckPgxBatchBlueprintsAreUpToDate(t *testing.T) {
+	// Arrange
+	dir := filepath.Join("..", "..", "integration", "postgres", "sqlcpgx")
+	args := []string{
+		"sqlc", "-pgx-batch", "-pkg", "blueprints",
+		"-config", filepath.Join(dir, "sqlc.yaml"),
+		"-out", filepath.Join(dir, "blueprints", "blueprints.gen.go"),
+		"-check",
+	}
+
+	// Act
+	var stdout, stderr bytes.Buffer
+	exitCode := run(args, &stdout, &stderr)
+
+	// Assert
+	if exitCode != 0 {
+		t.Fatalf("exit code = %d; regenerate as integration/postgres/sqlcpgx/README.md describes\n%s", exitCode, stderr.String())
+	}
+}
+
 func TestRun_CheckRejectsUnusableFlagCombinations(t *testing.T) {
 	tests := []struct {
 		name       string
