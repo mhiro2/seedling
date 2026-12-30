@@ -30,6 +30,9 @@ type Blueprints struct {
 	Article    seedling.Blueprint[db.Article]
 	Tag        seedling.Blueprint[db.Tag]
 	ArticleTag seedling.Blueprint[db.ArticleTag]
+	Team       seedling.Blueprint[db.Team]
+	Member     seedling.Blueprint[db.Member]
+	Badge      seedling.Blueprint[db.Badge]
 }
 
 // NewBlueprints returns a fresh copy of every generated blueprint.
@@ -323,22 +326,14 @@ DELETE FROM employees WHERE id = $1
 				})
 
 			},
-			InsertBatch: seedlingpgx.InsertBatch(
+			InsertBatch: seedlingpgx.InsertBatch[db.Region](
 				`-- name: InsertRegion :one
 INSERT INTO regions (code, number, name)
 VALUES ($1, $2, $3)
 RETURNING code, number, name
 `,
 				func(v db.Region) []any { return []any{v.Code, v.Number, v.Name} },
-				func(row pgx.Row, _ db.Region) (db.Region, error) {
-					var inserted db.Region
-					err := row.Scan(
-						&inserted.Code,
-						&inserted.Number,
-						&inserted.Name,
-					)
-					return inserted, err
-				},
+				nil, // every column is set before the insert, so nothing is read back
 			),
 			Delete: func(ctx context.Context, dbtx seedling.DBTX, v db.Region) error {
 				return db.New(dbtx.(db.DBTX)).DeleteRegion(ctx, db.DeleteRegionParams{
@@ -501,21 +496,14 @@ DELETE FROM tags WHERE id = $1
 				})
 
 			},
-			InsertBatch: seedlingpgx.InsertBatch(
+			InsertBatch: seedlingpgx.InsertBatch[db.ArticleTag](
 				`-- name: InsertArticleTag :one
 INSERT INTO article_tags (article_id, tag_id)
 VALUES ($1, $2)
 RETURNING article_id, tag_id
 `,
 				func(v db.ArticleTag) []any { return []any{v.ArticleID, v.TagID} },
-				func(row pgx.Row, _ db.ArticleTag) (db.ArticleTag, error) {
-					var inserted db.ArticleTag
-					err := row.Scan(
-						&inserted.ArticleID,
-						&inserted.TagID,
-					)
-					return inserted, err
-				},
+				nil, // every column is set before the insert, so nothing is read back
 			),
 			Delete: func(ctx context.Context, dbtx seedling.DBTX, v db.ArticleTag) error {
 				return db.New(dbtx.(db.DBTX)).DeleteArticleTag(ctx, db.DeleteArticleTagParams{
@@ -529,6 +517,129 @@ RETURNING article_id, tag_id
 DELETE FROM article_tags WHERE article_id = $1 AND tag_id = $2
 `,
 				func(v db.ArticleTag) []any { return []any{v.ArticleID, v.TagID} },
+			),
+		},
+		Team: seedling.Blueprint[db.Team]{
+			Name:    "team",
+			Table:   "teams",
+			PKField: "ID",
+			Defaults: func(scope *seedling.Scope) db.Team {
+				return db.Team{ID: seedlingpgx.UUID(scope), Name: "team-name"}
+			},
+			Relations: []seedling.Relation{
+				{Name: "members", Kind: seedling.HasMany, LocalField: "TeamID", RefField: "ID", RefBlueprint: "member", Optional: true},
+			},
+			Insert: func(ctx context.Context, dbtx seedling.DBTX, v db.Team) (db.Team, error) {
+				return db.New(dbtx.(db.DBTX)).InsertTeam(ctx, db.InsertTeamParams{
+					ID:   v.ID,
+					Name: v.Name,
+				})
+
+			},
+			InsertBatch: seedlingpgx.InsertBatch[db.Team](
+				`-- name: InsertTeam :one
+INSERT INTO teams (id, name)
+VALUES ($1, $2)
+RETURNING id, name
+`,
+				func(v db.Team) []any { return []any{v.ID, v.Name} },
+				nil, // every column is set before the insert, so nothing is read back
+			),
+			Delete: func(ctx context.Context, dbtx seedling.DBTX, v db.Team) error {
+				return db.New(dbtx.(db.DBTX)).DeleteTeam(ctx, v.ID)
+
+			},
+			DeleteBatch: seedlingpgx.DeleteBatch(
+				`-- name: DeleteTeam :exec
+DELETE FROM teams WHERE id = $1
+`,
+				func(v db.Team) []any { return []any{v.ID} },
+			),
+		},
+		Member: seedling.Blueprint[db.Member]{
+			Name:    "member",
+			Table:   "members",
+			PKField: "ID",
+			Defaults: func(scope *seedling.Scope) db.Member {
+				return db.Member{ID: seedlingpgx.UUID(scope), Name: "member-name"}
+			},
+			Relations: []seedling.Relation{
+				{Name: "team", Kind: seedling.BelongsTo, LocalField: "TeamID", RefField: "ID", RefBlueprint: "team"},
+				{Name: "badges", Kind: seedling.HasMany, LocalField: "MemberID", RefField: "ID", RefBlueprint: "badge", Optional: true},
+			},
+			Insert: func(ctx context.Context, dbtx seedling.DBTX, v db.Member) (db.Member, error) {
+				return db.New(dbtx.(db.DBTX)).InsertMember(ctx, db.InsertMemberParams{
+					ID:     v.ID,
+					TeamID: v.TeamID,
+					Name:   v.Name,
+				})
+
+			},
+			InsertBatch: seedlingpgx.InsertBatch[db.Member](
+				`-- name: InsertMember :one
+INSERT INTO members (id, team_id, name)
+VALUES ($1, $2, $3)
+RETURNING id, team_id, name
+`,
+				func(v db.Member) []any { return []any{v.ID, v.TeamID, v.Name} },
+				nil, // every column is set before the insert, so nothing is read back
+			),
+			Delete: func(ctx context.Context, dbtx seedling.DBTX, v db.Member) error {
+				return db.New(dbtx.(db.DBTX)).DeleteMember(ctx, v.ID)
+
+			},
+			DeleteBatch: seedlingpgx.DeleteBatch(
+				`-- name: DeleteMember :exec
+DELETE FROM members WHERE id = $1
+`,
+				func(v db.Member) []any { return []any{v.ID} },
+			),
+		},
+		Badge: seedling.Blueprint[db.Badge]{
+			Name:    "badge",
+			Table:   "badges",
+			PKField: "ID",
+			Defaults: func(scope *seedling.Scope) db.Badge {
+				return db.Badge{ID: seedlingpgx.UUID(scope), Label: "badge-label"}
+			},
+			Relations: []seedling.Relation{
+				{Name: "member", Kind: seedling.BelongsTo, LocalField: "MemberID", RefField: "ID", RefBlueprint: "member"},
+			},
+			Insert: func(ctx context.Context, dbtx seedling.DBTX, v db.Badge) (db.Badge, error) {
+				return db.New(dbtx.(db.DBTX)).InsertBadge(ctx, db.InsertBadgeParams{
+					ID:       v.ID,
+					MemberID: v.MemberID,
+					Label:    v.Label,
+				})
+
+			},
+			InsertBatch: seedlingpgx.InsertBatch(
+				`-- name: InsertBadge :one
+INSERT INTO badges (id, member_id, label)
+VALUES ($1, $2, $3)
+RETURNING id, member_id, label, issued_at
+`,
+				func(v db.Badge) []any { return []any{v.ID, v.MemberID, v.Label} },
+				func(row pgx.Row, _ db.Badge) (db.Badge, error) {
+					var inserted db.Badge
+					err := row.Scan(
+						&inserted.ID,
+						&inserted.MemberID,
+						&inserted.Label,
+						&inserted.IssuedAt,
+					)
+					return inserted, err
+				},
+			),
+			Delete: func(ctx context.Context, dbtx seedling.DBTX, v db.Badge) error {
+				return db.New(dbtx.(db.DBTX)).DeleteBadge(ctx, v.ID)
+
+			},
+			DeleteBatch: seedlingpgx.DeleteBatch(
+				`-- name: DeleteBadge :exec
+DELETE FROM badges WHERE id = $1
+`,
+				func(v db.Badge) []any { return []any{v.ID} },
 			),
 		},
 	}
@@ -549,6 +660,9 @@ func (b Blueprints) Register(reg *seedling.Registry) error {
 		seedling.RegisterTo(reg, b.Article),
 		seedling.RegisterTo(reg, b.Tag),
 		seedling.RegisterTo(reg, b.ArticleTag),
+		seedling.RegisterTo(reg, b.Team),
+		seedling.RegisterTo(reg, b.Member),
+		seedling.RegisterTo(reg, b.Badge),
 	)
 }
 
@@ -1782,4 +1896,315 @@ func (b ArticleTagBuilder) BuildMany(tb testing.TB, n int) *seedling.BatchPlan[d
 // Add adds the record to a scenario and returns its handle.
 func (b ArticleTagBuilder) Add(s *seedling.Scenario) seedling.Node[db.ArticleTag] {
 	return seedling.Add[db.ArticleTag](s, b.opts...)
+}
+
+// TeamBuilder configures a Team record. Builders are values: every
+// method returns a new builder, so a shared base can be extended safely.
+type TeamBuilder struct {
+	reg  *seedling.Registry
+	opts []seedling.Option
+}
+
+// Team starts a Team record.
+func (f Fixtures) Team() TeamBuilder {
+	return TeamBuilder{reg: f.reg}
+}
+
+func (b TeamBuilder) with(opts ...seedling.Option) TeamBuilder {
+	b.opts = append(b.opts[:len(b.opts):len(b.opts)], opts...)
+	return b
+}
+
+// Name sets Name.
+func (b TeamBuilder) Name(v string) TeamBuilder {
+	return b.with(seedling.Set("Name", v))
+}
+
+// Members creates one "members" record per builder; with none, it creates none.
+func (b TeamBuilder) Members(children ...MemberBuilder) TeamBuilder {
+	opts := make([]seedling.Option, 0, len(children)+1)
+	opts = append(opts, seedling.Count(len(children)))
+	for i, child := range children {
+		opts = append(opts, seedling.At(i, child.opts...))
+	}
+	return b.with(seedling.Ref("members", opts...))
+}
+
+// With mutates the record with a typed function after Set options apply.
+func (b TeamBuilder) With(fn func(*db.Team)) TeamBuilder {
+	return b.with(seedling.With(fn))
+}
+
+// WithOptions appends untyped options, such as Seq or Omit.
+func (b TeamBuilder) WithOptions(opts ...seedling.Option) TeamBuilder {
+	return b.with(opts...)
+}
+
+// Trait applies a trait registered on the blueprint.
+func (b TeamBuilder) Trait(name string) TeamBuilder {
+	return b.with(seedling.BlueprintTrait(name))
+}
+
+// Apply applies typed presets in order.
+func (b TeamBuilder) Apply(presets ...func(TeamBuilder) TeamBuilder) TeamBuilder {
+	for _, preset := range presets {
+		b = preset(b)
+	}
+	return b
+}
+
+// AfterInsert registers a callback that runs after the record is inserted.
+// It applies only to the record a terminal method inserts, so a builder that
+// carries it cannot be passed to another builder's relation method.
+func (b TeamBuilder) AfterInsert(fn func(db.Team, seedling.DBTX) error) TeamBuilder {
+	return b.with(seedling.AfterInsertE(fn))
+}
+
+// Insert inserts the record with its dependencies. Fails the test on error.
+func (b TeamBuilder) Insert(tb testing.TB, dbtx seedling.DBTX) seedling.Result[db.Team] {
+	tb.Helper()
+	return seedling.NewSession[db.Team](b.reg).InsertOne(tb, dbtx, b.opts...)
+}
+
+// InsertE inserts the record with its dependencies, returning an error on failure.
+func (b TeamBuilder) InsertE(ctx context.Context, dbtx seedling.DBTX) (seedling.Result[db.Team], error) {
+	return seedling.NewSession[db.Team](b.reg).InsertOneE(ctx, dbtx, b.opts...)
+}
+
+// InsertMany inserts n records configured alike. Fails the test on error.
+func (b TeamBuilder) InsertMany(tb testing.TB, dbtx seedling.DBTX, n int) seedling.BatchResult[db.Team] {
+	tb.Helper()
+	return seedling.NewSession[db.Team](b.reg).InsertMany(tb, dbtx, n, b.opts...)
+}
+
+// Build plans the record without inserting it. Fails the test on error.
+func (b TeamBuilder) Build(tb testing.TB) *seedling.Plan[db.Team] {
+	tb.Helper()
+	return seedling.NewSession[db.Team](b.reg).Build(tb, b.opts...)
+}
+
+// BuildMany plans n records configured alike without inserting them. Fails
+// the test on error.
+func (b TeamBuilder) BuildMany(tb testing.TB, n int) *seedling.BatchPlan[db.Team] {
+	tb.Helper()
+	return seedling.NewSession[db.Team](b.reg).BuildMany(tb, n, b.opts...)
+}
+
+// Add adds the record to a scenario and returns its handle.
+func (b TeamBuilder) Add(s *seedling.Scenario) seedling.Node[db.Team] {
+	return seedling.Add[db.Team](s, b.opts...)
+}
+
+// MemberBuilder configures a Member record. Builders are values: every
+// method returns a new builder, so a shared base can be extended safely.
+type MemberBuilder struct {
+	reg  *seedling.Registry
+	opts []seedling.Option
+}
+
+// Member starts a Member record.
+func (f Fixtures) Member() MemberBuilder {
+	return MemberBuilder{reg: f.reg}
+}
+
+func (b MemberBuilder) with(opts ...seedling.Option) MemberBuilder {
+	b.opts = append(b.opts[:len(b.opts):len(b.opts)], opts...)
+	return b
+}
+
+// Name sets Name.
+func (b MemberBuilder) Name(v string) MemberBuilder {
+	return b.with(seedling.Set("Name", v))
+}
+
+// Team configures the "team" record created for this record.
+func (b MemberBuilder) Team(parent TeamBuilder) MemberBuilder {
+	return b.with(seedling.Ref("team", parent.opts...))
+}
+
+// UseTeam binds "team" to an existing record instead of creating one.
+func (b MemberBuilder) UseTeam(parent db.Team) MemberBuilder {
+	return b.with(seedling.Use("team", parent))
+}
+
+// LinkTeam binds "team" to a record added earlier to the same scenario.
+func (b MemberBuilder) LinkTeam(parent seedling.Node[db.Team]) MemberBuilder {
+	return b.with(seedling.Link("team", parent))
+}
+
+// Badges creates one "badges" record per builder; with none, it creates none.
+func (b MemberBuilder) Badges(children ...BadgeBuilder) MemberBuilder {
+	opts := make([]seedling.Option, 0, len(children)+1)
+	opts = append(opts, seedling.Count(len(children)))
+	for i, child := range children {
+		opts = append(opts, seedling.At(i, child.opts...))
+	}
+	return b.with(seedling.Ref("badges", opts...))
+}
+
+// With mutates the record with a typed function after Set options apply.
+func (b MemberBuilder) With(fn func(*db.Member)) MemberBuilder {
+	return b.with(seedling.With(fn))
+}
+
+// WithOptions appends untyped options, such as Seq or Omit.
+func (b MemberBuilder) WithOptions(opts ...seedling.Option) MemberBuilder {
+	return b.with(opts...)
+}
+
+// Trait applies a trait registered on the blueprint.
+func (b MemberBuilder) Trait(name string) MemberBuilder {
+	return b.with(seedling.BlueprintTrait(name))
+}
+
+// Apply applies typed presets in order.
+func (b MemberBuilder) Apply(presets ...func(MemberBuilder) MemberBuilder) MemberBuilder {
+	for _, preset := range presets {
+		b = preset(b)
+	}
+	return b
+}
+
+// AfterInsert registers a callback that runs after the record is inserted.
+// It applies only to the record a terminal method inserts, so a builder that
+// carries it cannot be passed to another builder's relation method.
+func (b MemberBuilder) AfterInsert(fn func(db.Member, seedling.DBTX) error) MemberBuilder {
+	return b.with(seedling.AfterInsertE(fn))
+}
+
+// Insert inserts the record with its dependencies. Fails the test on error.
+func (b MemberBuilder) Insert(tb testing.TB, dbtx seedling.DBTX) seedling.Result[db.Member] {
+	tb.Helper()
+	return seedling.NewSession[db.Member](b.reg).InsertOne(tb, dbtx, b.opts...)
+}
+
+// InsertE inserts the record with its dependencies, returning an error on failure.
+func (b MemberBuilder) InsertE(ctx context.Context, dbtx seedling.DBTX) (seedling.Result[db.Member], error) {
+	return seedling.NewSession[db.Member](b.reg).InsertOneE(ctx, dbtx, b.opts...)
+}
+
+// InsertMany inserts n records configured alike. Fails the test on error.
+func (b MemberBuilder) InsertMany(tb testing.TB, dbtx seedling.DBTX, n int) seedling.BatchResult[db.Member] {
+	tb.Helper()
+	return seedling.NewSession[db.Member](b.reg).InsertMany(tb, dbtx, n, b.opts...)
+}
+
+// Build plans the record without inserting it. Fails the test on error.
+func (b MemberBuilder) Build(tb testing.TB) *seedling.Plan[db.Member] {
+	tb.Helper()
+	return seedling.NewSession[db.Member](b.reg).Build(tb, b.opts...)
+}
+
+// BuildMany plans n records configured alike without inserting them. Fails
+// the test on error.
+func (b MemberBuilder) BuildMany(tb testing.TB, n int) *seedling.BatchPlan[db.Member] {
+	tb.Helper()
+	return seedling.NewSession[db.Member](b.reg).BuildMany(tb, n, b.opts...)
+}
+
+// Add adds the record to a scenario and returns its handle.
+func (b MemberBuilder) Add(s *seedling.Scenario) seedling.Node[db.Member] {
+	return seedling.Add[db.Member](s, b.opts...)
+}
+
+// BadgeBuilder configures a Badge record. Builders are values: every
+// method returns a new builder, so a shared base can be extended safely.
+type BadgeBuilder struct {
+	reg  *seedling.Registry
+	opts []seedling.Option
+}
+
+// Badge starts a Badge record.
+func (f Fixtures) Badge() BadgeBuilder {
+	return BadgeBuilder{reg: f.reg}
+}
+
+func (b BadgeBuilder) with(opts ...seedling.Option) BadgeBuilder {
+	b.opts = append(b.opts[:len(b.opts):len(b.opts)], opts...)
+	return b
+}
+
+// Label sets Label.
+func (b BadgeBuilder) Label(v string) BadgeBuilder {
+	return b.with(seedling.Set("Label", v))
+}
+
+// Member configures the "member" record created for this record.
+func (b BadgeBuilder) Member(parent MemberBuilder) BadgeBuilder {
+	return b.with(seedling.Ref("member", parent.opts...))
+}
+
+// UseMember binds "member" to an existing record instead of creating one.
+func (b BadgeBuilder) UseMember(parent db.Member) BadgeBuilder {
+	return b.with(seedling.Use("member", parent))
+}
+
+// LinkMember binds "member" to a record added earlier to the same scenario.
+func (b BadgeBuilder) LinkMember(parent seedling.Node[db.Member]) BadgeBuilder {
+	return b.with(seedling.Link("member", parent))
+}
+
+// With mutates the record with a typed function after Set options apply.
+func (b BadgeBuilder) With(fn func(*db.Badge)) BadgeBuilder {
+	return b.with(seedling.With(fn))
+}
+
+// WithOptions appends untyped options, such as Seq or Omit.
+func (b BadgeBuilder) WithOptions(opts ...seedling.Option) BadgeBuilder {
+	return b.with(opts...)
+}
+
+// Trait applies a trait registered on the blueprint.
+func (b BadgeBuilder) Trait(name string) BadgeBuilder {
+	return b.with(seedling.BlueprintTrait(name))
+}
+
+// Apply applies typed presets in order.
+func (b BadgeBuilder) Apply(presets ...func(BadgeBuilder) BadgeBuilder) BadgeBuilder {
+	for _, preset := range presets {
+		b = preset(b)
+	}
+	return b
+}
+
+// AfterInsert registers a callback that runs after the record is inserted.
+// It applies only to the record a terminal method inserts, so a builder that
+// carries it cannot be passed to another builder's relation method.
+func (b BadgeBuilder) AfterInsert(fn func(db.Badge, seedling.DBTX) error) BadgeBuilder {
+	return b.with(seedling.AfterInsertE(fn))
+}
+
+// Insert inserts the record with its dependencies. Fails the test on error.
+func (b BadgeBuilder) Insert(tb testing.TB, dbtx seedling.DBTX) seedling.Result[db.Badge] {
+	tb.Helper()
+	return seedling.NewSession[db.Badge](b.reg).InsertOne(tb, dbtx, b.opts...)
+}
+
+// InsertE inserts the record with its dependencies, returning an error on failure.
+func (b BadgeBuilder) InsertE(ctx context.Context, dbtx seedling.DBTX) (seedling.Result[db.Badge], error) {
+	return seedling.NewSession[db.Badge](b.reg).InsertOneE(ctx, dbtx, b.opts...)
+}
+
+// InsertMany inserts n records configured alike. Fails the test on error.
+func (b BadgeBuilder) InsertMany(tb testing.TB, dbtx seedling.DBTX, n int) seedling.BatchResult[db.Badge] {
+	tb.Helper()
+	return seedling.NewSession[db.Badge](b.reg).InsertMany(tb, dbtx, n, b.opts...)
+}
+
+// Build plans the record without inserting it. Fails the test on error.
+func (b BadgeBuilder) Build(tb testing.TB) *seedling.Plan[db.Badge] {
+	tb.Helper()
+	return seedling.NewSession[db.Badge](b.reg).Build(tb, b.opts...)
+}
+
+// BuildMany plans n records configured alike without inserting them. Fails
+// the test on error.
+func (b BadgeBuilder) BuildMany(tb testing.TB, n int) *seedling.BatchPlan[db.Badge] {
+	tb.Helper()
+	return seedling.NewSession[db.Badge](b.reg).BuildMany(tb, n, b.opts...)
+}
+
+// Add adds the record to a scenario and returns its handle.
+func (b BadgeBuilder) Add(s *seedling.Scenario) seedling.Node[db.Badge] {
+	return seedling.Add[db.Badge](s, b.opts...)
 }

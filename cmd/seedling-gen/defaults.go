@@ -113,6 +113,9 @@ func normalizedModelsNeedTimeImport(models []normalizedModel, emitStructs bool) 
 // column, so that every record of a test gets its own. Unique booleans and
 // JSON documents keep their fixed default.
 func defaultFieldExpr(model normalizedModel, field normalizedField, scopeVar string) (string, []string) {
+	if field.PresetKey {
+		return uuidKeyExpr(model, field, scopeVar)
+	}
 	if field.IsPK || field.IsRelationFK {
 		return "", nil
 	}

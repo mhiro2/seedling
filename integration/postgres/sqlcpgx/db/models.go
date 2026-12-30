@@ -4,6 +4,10 @@
 
 package db
 
+import (
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
 type Article struct {
 	ID    int64
 	Title string
@@ -12,6 +16,13 @@ type Article struct {
 type ArticleTag struct {
 	ArticleID int64
 	TagID     int64
+}
+
+type Badge struct {
+	ID       pgtype.UUID
+	MemberID pgtype.UUID
+	Label    string
+	IssuedAt pgtype.Timestamptz
 }
 
 type Company struct {
@@ -37,6 +48,12 @@ type Employee struct {
 	Name         string
 }
 
+type Member struct {
+	ID     pgtype.UUID
+	TeamID pgtype.UUID
+	Name   string
+}
+
 type Project struct {
 	ID        int64
 	CompanyID int64
@@ -60,6 +77,11 @@ type Task struct {
 	AssigneeUserID int64
 	Title          string
 	Status         string
+}
+
+type Team struct {
+	ID   pgtype.UUID
+	Name string
 }
 
 type User struct {

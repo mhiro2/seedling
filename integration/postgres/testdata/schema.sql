@@ -64,3 +64,21 @@ CREATE TABLE article_tags (
     tag_id BIGINT NOT NULL REFERENCES tags (id),
     PRIMARY KEY (article_id, tag_id)
 );
+
+CREATE TABLE teams (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL
+);
+
+CREATE TABLE members (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    team_id UUID NOT NULL REFERENCES teams (id),
+    name TEXT NOT NULL
+);
+
+CREATE TABLE badges (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    member_id UUID NOT NULL REFERENCES members (id),
+    label TEXT NOT NULL,
+    issued_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

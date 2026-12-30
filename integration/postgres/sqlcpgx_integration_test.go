@@ -92,3 +92,52 @@ func TestPostgresGeneratedPgxBatch_HandlesCompositeKeys(t *testing.T) {
 		t.Fatalf("got %d article_tags after cleanup, want 0", got)
 	}
 }
+
+func TestPostgresGeneratedPresetKeys_InsertAndCleanUpInOneRoundTrip(t *testing.T) {
+	// Arrange
+	h := testutil.NewHarness(t)
+	reg := seedling.NewRegistry()
+	blueprints.NewBlueprints().MustRegister(reg)
+	conn := &countingConn{Conn: pgxConn(t, h)}
+	pipeline := seedlingpgx.WithPipeline(t, conn)
+
+	// Act: the member and its team are queued behind BEGIN.
+	result := seedling.NewSession[db.Member](reg).InsertOne(t, pipeline)
+
+	// Assert
+	if conn.batches != 1 {
+		t.Fatalf("got %d batches, want one that begins and inserts", conn.batches)
+	}
+	member := result.Root()
+	stored := func() (n int) {
+		t.Helper()
+		if err := pipeline.QueryRow(t.Context(), `SELECT count(*) FROM members m JOIN teams ON teams.id = m.team_id WHERE m.id = $1 AND m.name = $2`,
+			member.ID, member.Name).Scan(&n); err != nil {
+			t.Fatalf("count members: %v", err)
+		}
+		return n
+	}
+	if got := stored(); got != 1 {
+		t.Fatalf("got %d members with the returned key %v, want 1", got, member.ID)
+	}
+	result.Cleanup(t, pipeline)
+	if got := stored(); got != 0 {
+		t.Fatalf("got %d members after cleanup, want 0", got)
+	}
+}
+
+func TestPostgresGeneratedPresetKeys_ReadBackDatabaseDefaults(t *testing.T) {
+	// Arrange
+	h := testutil.NewHarness(t)
+	reg := seedling.NewRegistry()
+	blueprints.NewBlueprints().MustRegister(reg)
+	pipeline := seedlingpgx.WithPipeline(t, pgxConn(t, h))
+
+	// Act
+	badge := seedling.NewSession[db.Badge](reg).InsertOne(t, pipeline).Root()
+
+	// Assert
+	if !badge.ID.Valid || !badge.IssuedAt.Valid {
+		t.Fatalf("got %+v, want the preset key and the issued_at the database set", badge)
+	}
+}

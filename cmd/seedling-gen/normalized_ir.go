@@ -19,6 +19,9 @@ type normalizedField struct {
 	IsPK         bool
 	IsRelationFK bool
 	IsOptional   bool
+	// PresetKey marks a UUID primary key that Defaults draw from the scope
+	// instead of leaving it to the database.
+	PresetKey bool
 	// SQLType is the normalized column type, such as "UUID" or "JSONB", when
 	// the adapter reads a schema; it lets defaults produce valid values for
 	// types Go represents as plain strings.
@@ -142,9 +145,10 @@ func NewBlueprints() Blueprints {
 			// Insert is not generated: set it in hand-written code before Register.
 {{- end}}
 {{- with $model.InsertBatch}}
-			InsertBatch: seedlingpgx.InsertBatch(
+			InsertBatch: seedlingpgx.InsertBatch{{if not .Scan}}[{{$model.TypeExpr}}]{{end}}(
 				{{sqlLiteral .SQL}},
 				func(v {{$model.TypeExpr}}) []any { return []any{ {{- range $i, $field := .Args}}{{if $i}}, {{end}}v.{{$field}}{{end}} } },
+{{- if .Scan}}
 				func(row pgx.Row, _ {{$model.TypeExpr}}) ({{$model.TypeExpr}}, error) {
 					var inserted {{$model.TypeExpr}}
 					err := row.Scan(
@@ -154,6 +158,9 @@ func NewBlueprints() Blueprints {
 					)
 					return inserted, err
 				},
+{{- else}}
+				nil, // every column is set before the insert, so nothing is read back
+{{- end}}
 			),
 {{- end}}
 {{- if $model.DeleteHook}}

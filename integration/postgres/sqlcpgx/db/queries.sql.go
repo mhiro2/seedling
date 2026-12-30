@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const deleteArticle = `-- name: DeleteArticle :exec
@@ -29,6 +31,15 @@ type DeleteArticleTagParams struct {
 
 func (q *Queries) DeleteArticleTag(ctx context.Context, arg DeleteArticleTagParams) error {
 	_, err := q.db.Exec(ctx, deleteArticleTag, arg.ArticleID, arg.TagID)
+	return err
+}
+
+const deleteBadge = `-- name: DeleteBadge :exec
+DELETE FROM badges WHERE id = $1
+`
+
+func (q *Queries) DeleteBadge(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteBadge, id)
 	return err
 }
 
@@ -65,6 +76,15 @@ DELETE FROM employees WHERE id = $1
 
 func (q *Queries) DeleteEmployee(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, deleteEmployee, id)
+	return err
+}
+
+const deleteMember = `-- name: DeleteMember :exec
+DELETE FROM members WHERE id = $1
+`
+
+func (q *Queries) DeleteMember(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMember, id)
 	return err
 }
 
@@ -109,6 +129,15 @@ func (q *Queries) DeleteTask(ctx context.Context, id int64) error {
 	return err
 }
 
+const deleteTeam = `-- name: DeleteTeam :exec
+DELETE FROM teams WHERE id = $1
+`
+
+func (q *Queries) DeleteTeam(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteTeam, id)
+	return err
+}
+
 const deleteUser = `-- name: DeleteUser :exec
 DELETE FROM users WHERE id = $1
 `
@@ -146,6 +175,30 @@ func (q *Queries) InsertArticleTag(ctx context.Context, arg InsertArticleTagPara
 	row := q.db.QueryRow(ctx, insertArticleTag, arg.ArticleID, arg.TagID)
 	var i ArticleTag
 	err := row.Scan(&i.ArticleID, &i.TagID)
+	return i, err
+}
+
+const insertBadge = `-- name: InsertBadge :one
+INSERT INTO badges (id, member_id, label)
+VALUES ($1, $2, $3)
+RETURNING id, member_id, label, issued_at
+`
+
+type InsertBadgeParams struct {
+	ID       pgtype.UUID
+	MemberID pgtype.UUID
+	Label    string
+}
+
+func (q *Queries) InsertBadge(ctx context.Context, arg InsertBadgeParams) (Badge, error) {
+	row := q.db.QueryRow(ctx, insertBadge, arg.ID, arg.MemberID, arg.Label)
+	var i Badge
+	err := row.Scan(
+		&i.ID,
+		&i.MemberID,
+		&i.Label,
+		&i.IssuedAt,
+	)
 	return i, err
 }
 
@@ -214,6 +267,25 @@ func (q *Queries) InsertEmployee(ctx context.Context, arg InsertEmployeeParams) 
 	row := q.db.QueryRow(ctx, insertEmployee, arg.DepartmentID, arg.Name)
 	var i Employee
 	err := row.Scan(&i.ID, &i.DepartmentID, &i.Name)
+	return i, err
+}
+
+const insertMember = `-- name: InsertMember :one
+INSERT INTO members (id, team_id, name)
+VALUES ($1, $2, $3)
+RETURNING id, team_id, name
+`
+
+type InsertMemberParams struct {
+	ID     pgtype.UUID
+	TeamID pgtype.UUID
+	Name   string
+}
+
+func (q *Queries) InsertMember(ctx context.Context, arg InsertMemberParams) (Member, error) {
+	row := q.db.QueryRow(ctx, insertMember, arg.ID, arg.TeamID, arg.Name)
+	var i Member
+	err := row.Scan(&i.ID, &i.TeamID, &i.Name)
 	return i, err
 }
 
@@ -295,6 +367,24 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) (Task, e
 		&i.Title,
 		&i.Status,
 	)
+	return i, err
+}
+
+const insertTeam = `-- name: InsertTeam :one
+INSERT INTO teams (id, name)
+VALUES ($1, $2)
+RETURNING id, name
+`
+
+type InsertTeamParams struct {
+	ID   pgtype.UUID
+	Name string
+}
+
+func (q *Queries) InsertTeam(ctx context.Context, arg InsertTeamParams) (Team, error) {
+	row := q.db.QueryRow(ctx, insertTeam, arg.ID, arg.Name)
+	var i Team
+	err := row.Scan(&i.ID, &i.Name)
 	return i, err
 }
 

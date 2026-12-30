@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -16,17 +17,32 @@ func Generate(w io.Writer, pkg string, tables []Table) error {
 	return generateNormalizedCode(w, "sql", pkg, imports, models, true)
 }
 
+// SqlcOptions selects optional output of [GenerateSqlc].
+type SqlcOptions struct {
+	// PgxBatch adds InsertBatch and DeleteBatch callbacks that pipeline the
+	// sqlc statements through seedlingpgx.
+	PgxBatch bool
+	// PresetUUIDKeys draws UUID primary keys in Defaults, so batch inserts
+	// need not read them back. It requires PgxBatch.
+	PresetUUIDKeys bool
+}
+
 // GenerateSqlc generates blueprint code that imports and uses sqlc-generated
-// types. With pgxBatch, the blueprints also get InsertBatch and DeleteBatch
-// callbacks that pipeline the sqlc statements through seedlingpgx.
-func GenerateSqlc(w io.Writer, pkg, sqlcImportPath string, tables []Table, sqlcInfo *SqlcInfo, pgxBatch bool) error {
+// types.
+func GenerateSqlc(w io.Writer, pkg, sqlcImportPath string, tables []Table, sqlcInfo *SqlcInfo, opts SqlcOptions) error {
 	models, err := normalizeSqlcModels(tables, sqlcInfo)
 	if err != nil {
 		return fmt.Errorf("normalize sqlc models: %w", err)
 	}
-	if pgxBatch {
+	if opts.PresetUUIDKeys && !opts.PgxBatch {
+		return errors.New("--preset-uuid-keys requires --pgx-batch")
+	}
+	if opts.PgxBatch {
 		if err := requireBatchHooks(models, sqlcInfo); err != nil {
 			return err
+		}
+		if opts.PresetUUIDKeys {
+			presetUUIDKeys(models)
 		}
 	} else {
 		for i := range models {

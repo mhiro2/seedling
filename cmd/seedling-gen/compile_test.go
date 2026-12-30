@@ -188,7 +188,7 @@ CREATE TABLE configs ();
 		}
 
 		var buf strings.Builder
-		if err := GenerateSqlc(&buf, "compile", "github.com/mhiro2/seedling/cmd/seedling-gen/testsqlc", tables, sqlcInfo, false); err != nil {
+		if err := GenerateSqlc(&buf, "compile", "github.com/mhiro2/seedling/cmd/seedling-gen/testsqlc", tables, sqlcInfo, SqlcOptions{}); err != nil {
 			t.Fatalf("GenerateSqlc: %v", err)
 		}
 		ensureCompilesAndRuns(t, "sqlc", buf.String(), sqlcLifecycleTest)

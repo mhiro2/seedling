@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,7 +33,9 @@ type sqlcStatement struct {
 type normalizedBatchHook struct {
 	SQL  string
 	Args []string // model field passed for each placeholder
-	Scan []string // model field each returned column is scanned into
+	// Scan names the model field each returned column is scanned into. It is
+	// empty when the inserted record needs nothing read back.
+	Scan []string
 }
 
 // usesPgx reports whether files declare sqlc's DBTX against pgx v5, as sqlc
@@ -222,14 +225,80 @@ func requireBatchHooks(models []normalizedModel, info *SqlcInfo) error {
 	return nil
 }
 
+var (
+	sqlLineComment = regexp.MustCompile(`--[^\n]*`)
+	// plainInsert matches an INSERT that stores its arguments as they are:
+	// one row of bare placeholders, with no ON CONFLICT clause that could keep
+	// or change another row instead.
+	plainInsert = regexp.MustCompile(`(?i)^\s*INSERT\s+INTO\s+[\w."]+\s*\([^()]*\)\s*VALUES\s*\(\s*\$\d+(\s*,\s*\$\d+)*\s*\)\s*RETURNING\b[^()]*$`)
+)
+
+// presetUUIDKeys makes Defaults draw every UUID primary key whose insert query
+// takes the key as an argument, and drops the scan of inserts that store every
+// column as passed: their records are known in full before the insert, so on a
+// seedlingpgx.Pipeline the statements only need to be queued. An insert that
+// leaves a column to the database or computes a value keeps its scan, so the
+// returned record holds what was stored.
+func presetUUIDKeys(models []normalizedModel) {
+	for i := range models {
+		model := &models[i]
+		if model.InsertBatch == nil {
+			continue
+		}
+		passed := func(field normalizedField) bool {
+			return slices.Contains(model.InsertBatch.Args, field.GoName)
+		}
+		for j := range model.Fields {
+			field := &model.Fields[j]
+			if len(model.PKFields) != 1 || field.GoName != model.PKFields[0] || field.IsRelationFK || !passed(*field) {
+				continue
+			}
+			expr, _ := uuidKeyExpr(*model, *field, "")
+			field.PresetKey = expr != ""
+		}
+		storesEveryColumn := !slices.ContainsFunc(model.Fields, func(field normalizedField) bool { return !passed(field) })
+		if storesEveryColumn && plainInsert.MatchString(sqlLineComment.ReplaceAllString(model.InsertBatch.SQL, "")) {
+			model.InsertBatch.Scan = nil
+		}
+	}
+}
+
+// uuidKeyExpr returns the expression that draws a UUID key of the field's type
+// from the scope and the import it needs, or "" when the column is not a UUID
+// or its Go type is not known.
+func uuidKeyExpr(model normalizedModel, field normalizedField, scopeVar string) (string, []string) {
+	if field.SQLType != "UUID" {
+		return "", nil
+	}
+	if field.GoType == "string" {
+		return scopeVar + ".UUID()", nil
+	}
+	qualifier, name, typeArg, ok := splitQualifiedType(field.GoType)
+	if !ok || typeArg != "" || name != "UUID" {
+		return "", nil
+	}
+	switch path := model.SourceImports[qualifier]; path {
+	case pgtypeImportPath:
+		return "seedlingpgx.UUID(" + scopeVar + ")", []string{strconv.Quote(seedlingpgxImportPath)}
+	case uuidImportPath:
+		spec, err := importSpecFor(qualifier, path)
+		if err != nil {
+			return "", nil
+		}
+		return qualifier + ".MustParse(" + scopeVar + ".UUID())", []string{spec}
+	default:
+		return "", nil
+	}
+}
+
 // batchImports returns the imports the batch callbacks of models need.
 func batchImports(models []normalizedModel) []string {
 	var imports []string
 	for _, model := range models {
-		if model.InsertBatch != nil {
-			imports = append(imports, strconv.Quote(pgxImportPath), strconv.Quote(seedlingpgxImportPath))
+		if model.InsertBatch != nil && len(model.InsertBatch.Scan) > 0 {
+			imports = append(imports, strconv.Quote(pgxImportPath))
 		}
-		if model.DeleteBatch != nil {
+		if model.InsertBatch != nil || model.DeleteBatch != nil {
 			imports = append(imports, strconv.Quote(seedlingpgxImportPath))
 		}
 	}

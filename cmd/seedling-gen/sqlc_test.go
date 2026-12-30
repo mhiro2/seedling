@@ -289,7 +289,7 @@ func TestGenerateSqlc_ScalarInsertAndCompositeDeleteParams(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false); err != nil {
+	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	output := buf.String()
@@ -377,7 +377,7 @@ func TestGenerateSqlc_ValidatesCompositeDeletePrimaryKeyCoverage(t *testing.T) {
 				DeleteQueries: []SqlcDeleteQuery{tt.query},
 			}
 			var buf bytes.Buffer
-			err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false)
+			err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("expected error containing %q, got %v", tt.want, err)
 			}
@@ -401,7 +401,7 @@ func TestGenerateSqlc_RejectsScalarDeletePrimaryKeyTypeMismatch(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false)
+	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{})
 	if err == nil || !strings.Contains(err.Error(), `type string does not match primary-key model field "ID" type int64`) {
 		t.Fatalf("expected scalar primary-key type error, got %v", err)
 	}
@@ -429,7 +429,7 @@ func TestGenerateSqlc_RejectsScalarDeleteByNonPrimaryKey(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false)
+	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{})
 	if err == nil || !strings.Contains(err.Error(), `scalar argument "externalID" identifies non-primary-key model field "ExternalID"`) {
 		t.Fatalf("expected scalar non-primary-key error, got %v", err)
 	}
@@ -461,7 +461,7 @@ func TestGenerateSqlc_RejectsAmbiguousScalarInsertArgument(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false)
+	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{})
 	if err == nil || !strings.Contains(err.Error(), "cannot map scalar argument") {
 		t.Fatalf("expected ambiguous scalar mapping error, got %v", err)
 	}
@@ -507,7 +507,7 @@ CREATE TABLE users (
 	}
 
 	var buf bytes.Buffer
-	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false); err != nil {
+	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	output := buf.String()
@@ -614,7 +614,7 @@ CREATE TABLE users (
 	}
 
 	var buf bytes.Buffer
-	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false); err != nil {
+	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	output := buf.String()
@@ -662,7 +662,7 @@ CREATE TABLE users (
 	}
 
 	var buf bytes.Buffer
-	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false)
+	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{})
 	if err == nil || !strings.Contains(err.Error(), `cannot map params field "Value" (string) to exactly one model field`) {
 		t.Fatalf("expected ambiguous params mapping error, got %v", err)
 	}
@@ -683,7 +683,7 @@ CREATE TABLE users (
 	}
 
 	var buf bytes.Buffer
-	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false)
+	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{})
 	if err == nil || !strings.Contains(err.Error(), "has 1 fields but schema table has 2 columns") {
 		t.Fatalf("expected explicit field mapping error, got %v", err)
 	}
@@ -699,7 +699,7 @@ func TestGenerateSqlc_RejectsMissingRenamedModel(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false)
+	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{})
 	if err == nil || !strings.Contains(err.Error(), `sqlc model "User" not found`) {
 		t.Fatalf("expected explicit renamed model mapping error, got %v", err)
 	}
@@ -722,7 +722,7 @@ func TestGenerateSqlc_RejectsQueryRowAsRenamedTableModel(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false)
+	err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{})
 	if err == nil || !strings.Contains(err.Error(), `query "InsertUser" returns query-specific row type "InsertUserRow"`) {
 		t.Fatalf("expected query-specific row rejection, got %v", err)
 	}
@@ -858,7 +858,7 @@ CREATE TABLE users (
 	}
 
 	var buf bytes.Buffer
-	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, sqlcInfo, false); err != nil {
+	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, sqlcInfo, SqlcOptions{}); err != nil {
 		t.Fatalf("GenerateSqlc error: %v", err)
 	}
 
@@ -930,7 +930,7 @@ CREATE TABLE statuses (id SERIAL PRIMARY KEY, label TEXT NOT NULL);
 
 	// Act
 	var buf bytes.Buffer
-	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, sqlcInfo, false); err != nil {
+	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, sqlcInfo, SqlcOptions{}); err != nil {
 		t.Fatalf("GenerateSqlc error: %v", err)
 	}
 
@@ -960,7 +960,7 @@ CREATE TABLE tags (
 	}
 
 	var buf bytes.Buffer
-	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, sqlcInfo, false); err != nil {
+	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, sqlcInfo, SqlcOptions{}); err != nil {
 		t.Fatalf("GenerateSqlc error: %v", err)
 	}
 
@@ -1026,7 +1026,7 @@ CREATE TABLE users (id BIGINT PRIMARY KEY, name TEXT NOT NULL);
 
 	// Act
 	var buf bytes.Buffer
-	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, false); err != nil {
+	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, info, SqlcOptions{}); err != nil {
 		t.Fatalf("GenerateSqlc error: %v", err)
 	}
 
@@ -1072,7 +1072,7 @@ CREATE TABLE users (
 
 	// Act
 	var buf bytes.Buffer
-	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, sqlcInfo, false); err != nil {
+	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, sqlcInfo, SqlcOptions{}); err != nil {
 		t.Fatalf("GenerateSqlc error: %v", err)
 	}
 
@@ -1119,7 +1119,7 @@ CREATE TABLE article_tags (
 	}
 
 	var buf bytes.Buffer
-	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, sqlcInfo, false); err != nil {
+	if err := GenerateSqlc(&buf, "testutil", "github.com/myapp/internal/db", tables, sqlcInfo, SqlcOptions{}); err != nil {
 		t.Fatalf("GenerateSqlc error: %v", err)
 	}
 

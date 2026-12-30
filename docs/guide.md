@@ -608,6 +608,9 @@ seedling-gen sqlc --dir ./internal/db --import-path github.com/you/app/internal/
 # sqlc with sql_package: pgx/v5: also generate batch callbacks
 seedling-gen sqlc --pgx-batch --config sqlc.yaml --pkg blueprints
 
+# ... and preset UUID primary keys, for one round trip per insert on a Pipeline
+seedling-gen sqlc --pgx-batch --preset-uuid-keys --config sqlc.yaml --pkg blueprints
+
 # GORM models: parses Go source with gorm struct tags
 seedling-gen gorm --dir ./models --import-path github.com/you/app/models --pkg blueprints
 
@@ -627,6 +630,12 @@ For sqlc code generated with `sql_package: pgx/v5`, `seedling-gen sqlc --pgx-bat
 - A blueprint whose `Insert` you replace in hand-written code keeps the generated `InsertBatch`, which would bypass your callback for batches: replace `InsertBatch` too, or set it to `nil`. The same goes for `Delete` and `DeleteBatch`
 - sqlc keeps its query text private, so the generated file carries a copy. When a query changes, run `sqlc generate` first and seedling-gen after it: `--check` compares against the generated sqlc code, not against the query files
 - Generation fails rather than leaving a callback out when sqlc targets another driver or a query method does not have the shape sqlc generates
+
+Add `--preset-uuid-keys` to insert a whole graph in one round trip on a [`seedlingpgx.Pipeline`](#one-round-trip-with-deferred-statements), even for a single `InsertOne`:
+
+- `Defaults` draw every single-column UUID primary key (`pgtype.UUID`, `github.com/google/uuid`, or `string`) whose insert query takes the key as an argument, instead of leaving it to the database. Other keys, such as `BIGSERIAL`, composite keys, and keys that are also foreign keys, are unaffected
+- An `InsertBatch` whose query is a plain `INSERT ... VALUES ($1, $2, ...)` over every column only queues its statement. A query that leaves a column to the database, computes a value, or has an `ON CONFLICT` clause still reads its row back, which costs a round trip, so pass every column to get the full gain. The returned record is then the one you passed: it does not show a value a trigger changed or a column type rounded, such as the nanoseconds of a `time.Now()` stored as `timestamptz`
+- The keys come from the test's `Scope` and repeat on every run, so rows an earlier run left committed collide with them. Prefer transactions that roll back, such as `WithPipeline`
 
 ### Migrations and the current schema
 

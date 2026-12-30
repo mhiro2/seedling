@@ -1,6 +1,8 @@
 package seedlingpgx
 
 import (
+	"fmt"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/mhiro2/seedling"
@@ -33,4 +35,14 @@ func TextFK() seedling.FKConverter {
 // into a pgtype.UUID FK field.
 func UUIDFK() seedling.FKConverter {
 	return seedling.ConvertFK(func(v [16]byte) pgtype.UUID { return pgtype.UUID{Bytes: v, Valid: true} })
+}
+
+// UUID draws a version 4 UUID from the scope as a pgtype.UUID, the type sqlc's
+// pgx/v5 driver uses for a uuid column, to preset a primary key in Defaults.
+func UUID(s *seedling.Scope) pgtype.UUID {
+	var id pgtype.UUID
+	if err := id.Scan(s.UUID()); err != nil {
+		panic(fmt.Sprintf("seedlingpgx: scope drew an invalid UUID: %v", err))
+	}
+	return id
 }
