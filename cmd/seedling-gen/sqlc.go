@@ -51,6 +51,7 @@ type SqlcDeleteQuery struct {
 	ParamFields  []SqlcField // fields of the params struct
 	ArgName      string      // scalar argument name (e.g., "id")
 	ArgType      string      // scalar argument type (e.g., "int64")
+	ReturnsValue bool        // whether the query returns a value next to its error, as :execrows does
 	Statement    *sqlcStatement
 }
 
@@ -228,7 +229,10 @@ func parseInsertQuery(funcDecl *ast.FuncDecl, structTypes map[string]*ast.Struct
 }
 
 func parseDeleteQuery(funcDecl *ast.FuncDecl, structTypes map[string]*ast.StructType) *SqlcDeleteQuery {
-	dq := &SqlcDeleteQuery{Name: funcDecl.Name.Name}
+	dq := &SqlcDeleteQuery{
+		Name:         funcDecl.Name.Name,
+		ReturnsValue: funcDecl.Type.Results.NumFields() > 1,
+	}
 
 	paramField, dbArgument := sqlcMethodParam(funcDecl.Type.Params)
 	dq.DBArgument = dbArgument

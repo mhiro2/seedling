@@ -1545,7 +1545,11 @@ func normalizeSQLCIdentifier(value string) string {
 
 func buildSqlcDeleteHook(alias string, deleteQuery SqlcDeleteQuery, paramFields []sqlcParamField, scalarField string) string {
 	var body strings.Builder
-	body.WriteString("return ")
+	if deleteQuery.ReturnsValue {
+		body.WriteString("_, err := ")
+	} else {
+		body.WriteString("return ")
+	}
 	writeSqlcQueriesConstructor(&body, alias, deleteQuery.DBArgument)
 	body.WriteString(deleteQuery.Name)
 	body.WriteString("(ctx")
@@ -1576,6 +1580,9 @@ func buildSqlcDeleteHook(alias string, deleteQuery SqlcDeleteQuery, paramFields 
 		body.WriteString(scalarField)
 	}
 	body.WriteString(")")
+	if deleteQuery.ReturnsValue {
+		body.WriteString("\nreturn err")
+	}
 	return body.String()
 }
 
